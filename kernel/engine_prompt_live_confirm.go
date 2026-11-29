@@ -167,12 +167,16 @@ func hunterV7ApplyLiveConfirmationsAt(coin CandidateCoin, data *market.Data, at 
 	}
 
 	// Two-way live re-check for already-passed required bar/trigger codes
-	// (U5b Fix 4): when prompt data supplied fresh series for the code's
-	// timeframe(s), re-evaluate against the fresh closed-bar facts. A still-
-	// passing check updates BarEvidence; a known failure demotes the code into
-	// MissingReview (setting PassedReview=false and upserting failing evidence).
+	// (U5b Fix 4) and live_price_in_entry_zone (U10b Fix 4):
+	// - Bar/trigger codes: when prompt data supplied fresh series for the code's
+	//   timeframe(s), re-evaluate against the fresh closed-bar facts.
+	// - live_price_in_entry_zone: when live prompt price > 0, re-evaluate
+	//   against the shared tolerance-band predicate so a candidate whose live
+	//   price drifted beyond the effective zone between scan and prompt demotes
+	//   into MissingReview (PassedReview=false) instead of leaving a stale
+	//   scan-time pass beside inside_entry_zone=false.
 	// Codes whose timeframe had no fresh data keep their scoring verdict and
-	// evidence; non-bar codes are not re-evaluated here.
+	// evidence; other non-bar codes are not re-evaluated here.
 	for _, code := range coin.V7RequiredConfirms {
 		if code == "" {
 			continue
@@ -183,12 +187,18 @@ func hunterV7ApplyLiveConfirmationsAt(coin CandidateCoin, data *market.Data, at 
 		if !local.V7ConfirmLiveVerifiable(code) {
 			continue
 		}
-		barTFs := local.V7ConfirmBarTimeframes(code)
-		if len(barTFs) == 0 || !hunterV7DataHasFreshTimeframe(data, barTFs) {
-			continue
+		if code == "live_price_in_entry_zone" {
+			if price <= 0 {
+				continue
+			}
+		} else {
+			barTFs := local.V7ConfirmBarTimeframes(code)
+			if len(barTFs) == 0 || !hunterV7DataHasFreshTimeframe(data, barTFs) {
+				continue
+			}
 		}
 		seenRequired[code] = struct{}{}
-		if hunterV7CodeIndicatorTruncated(code, facts.Timeframes, priorTFs) {
+		if code != "live_price_in_entry_zone" && hunterV7CodeIndicatorTruncated(code, facts.Timeframes, priorTFs) {
 			// Fresh series has closed bar(s) but lacks an indicator (EMA20/VWAP20)
 			// that prior facts had: keep scoring's passed verdict and BarEvidence
 			// instead of fabricating a demotion from a truncated prompt window.
@@ -313,6 +323,7 @@ func HunterV7ConfirmFactsAt(coin CandidateCoin, data *market.Data, price float64
 		SetupType: local.V7SetupType(coin.V7SetupType),
 		Price:     price,
 		EntryZone: coin.V7EntryZone,
+		ATR15m:    HunterV7CandidateATR15m(coin),
 	}
 	if d := coin.V7DerivativesCtx; d != nil {
 		f.TakerBuy15m = d.TakerBuy15m

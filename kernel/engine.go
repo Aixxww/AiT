@@ -164,7 +164,14 @@ type CandidateCoin struct {
 	// the strategy drift contract; V7ConditionalEntry marks a candidate that
 	// is reviewable only as a pending entry on the trigger cross.
 	V7TriggerPrice       float64  `json:"-"`
-	V7RequiredMaxDrift   float64  `json:"-"`
+	// V7ATR15mPct carries the producer's ATR14(15m) as percent of price when
+	// set (e.g. T2 signals); native signals carry it in V7ExecutionContext.
+	V7ATR15mPct float64 `json:"-"`
+	// V7PriceOutsideEntryZone (U10 / P1-2) marks candidates whose decision-time
+	// price lies outside the band-expanded entry zone (marking only; never
+	// changes tier, RR, or routing on its own).
+	V7PriceOutsideEntryZone bool     `json:"-"`
+	V7RequiredMaxDrift      float64  `json:"-"`
 	V7DriftReference     string   `json:"-"`
 	V7ConditionalEntry   bool     `json:"-"`
 	V7ExpectedR          *float64 `json:"-"`
@@ -747,6 +754,7 @@ func AssembleHunterV7CandidateCoins(signals []local.V7SignalOutput, direction st
 			V7Stack:            sig.Stack,
 			V7LifecycleState:   sig.LifecycleState,
 			V7TriggerPrice:     sig.TriggerPrice,
+			V7ATR15mPct:        sig.ATR15mPct,
 			V7SetupType:        string(sig.SetupType),
 			V7Status:           string(sig.Status),
 			V7AIPriority:       sig.AIPriority,
@@ -806,6 +814,11 @@ func AssembleHunterV7CandidateCoins(signals []local.V7SignalOutput, direction st
 		// entry on the trigger cross instead of being sent at market.
 		cc.V7ConditionalEntry = cc.V7ExecutionTier == hunterV7T2MaxTier &&
 			(cc.V7TierReason == hunterV7T2ConditionalReason(cc) || cc.V7TierReason == hunterV7T2AwaitingTriggerPassThroughReason(cc))
+		// U10 / P1-2 assembly-layer out-of-zone marking (marking only: no
+		// tier, RR, or routing change from this flag).
+		if cc.V7PriceContext != nil && cc.V7PriceContext.Last > 0 {
+			cc.V7PriceOutsideEntryZone = HunterV7CandidatePriceOutsideEntryZone(cc, cc.V7PriceContext.Last)
+		}
 
 		if sig.Direction == local.V7DirLong {
 			cc.LongScore = sig.AIPriority
@@ -3949,16 +3962,78 @@ func hunterV7MMSLongLiveSupportOK(coin CandidateCoin) bool {
 	return !(weakVWAP && weakEMA && thinRetest)
 }
 
+// HunterV7CandidateATR15m resolves a candidate's own absolute ATR14(15m) from
+// V7ExecutionContext or V7ATR15mPct. Missing/zero ATR returns 0 so callers fail
+// closed to the raw entry zone / no-trigger.
+func HunterV7CandidateATR15m(coin CandidateCoin) float64 {
+	fallbackPrice := 0.0
+	if coin.V7PriceContext != nil {
+		fallbackPrice = coin.V7PriceContext.Last
+	}
+	return local.V7ATR15mFromMetadata(coin.V7EntryZone, coin.V7ExecutionContext, coin.V7ATR15mPct, fallbackPrice)
+}
+
+// HunterV7CandidateInsideEntryZone checks entry-zone membership via the single
+// shared tolerance-band helper local.V7PriceInsideEntryZone (U10 / P1-2).
+func HunterV7CandidateInsideEntryZone(coin CandidateCoin, price float64) bool {
+	return local.V7PriceInsideEntryZone(
+		price,
+		coin.V7EntryZone,
+		local.V7Direction(strings.ToUpper(strings.TrimSpace(coin.Direction))),
+		local.V7SetupType(coin.V7SetupType),
+		HunterV7CandidateATR15m(coin),
+	)
+}
+
+// HunterV7CandidateInBreakoutBand reports whether price lies strictly beyond
+// the raw breakout edge of the candidate's entry zone AND inside its effective
+// continuation tolerance band (U10b Fix 1 & Fix 5).
+func HunterV7CandidateInBreakoutBand(coin CandidateCoin, price float64) bool {
+	return local.V7PriceInContinuationBreakoutBand(
+		price,
+		coin.V7EntryZone,
+		local.V7Direction(strings.ToUpper(strings.TrimSpace(coin.Direction))),
+		local.V7SetupType(coin.V7SetupType),
+		HunterV7CandidateATR15m(coin),
+	)
+}
+
+// HunterV7CandidatePriceOutsideEntryZone reports whether price is validly
+// outside the candidate's band-expanded entry zone (U10 / P1-2). Returns false
+// when price or zone is missing/invalid so unpopulated candidates are never
+// falsely marked out-of-zone.
+func HunterV7CandidatePriceOutsideEntryZone(coin CandidateCoin, price float64) bool {
+	if price <= 0 || coin.V7EntryZone.Lower <= 0 || coin.V7EntryZone.Upper <= 0 {
+		return false
+	}
+	return !HunterV7CandidateInsideEntryZone(coin, price)
+}
+
+// HunterV7DisplayTriggerPrice returns the candidate's explicit V7TriggerPrice
+// when set, otherwise derives the continuation trigger via
+// local.V7DeriveContinuationTriggerPrice for display/payload purposes only.
+// It never mutates V7TriggerPrice and never registers conditional entries.
+func HunterV7DisplayTriggerPrice(coin CandidateCoin) float64 {
+	if coin.V7TriggerPrice > 0 {
+		return coin.V7TriggerPrice
+	}
+	if trig, ok := local.V7DeriveContinuationTriggerPrice(
+		coin.V7EntryZone,
+		local.V7Direction(strings.ToUpper(strings.TrimSpace(coin.Direction))),
+		local.V7SetupType(coin.V7SetupType),
+		HunterV7CandidateATR15m(coin),
+	); ok {
+		return trig
+	}
+	return 0
+}
+
 func hunterV7PriceInsideEntryZone(coin CandidateCoin) bool {
 	if coin.V7PriceContext == nil || coin.V7PriceContext.Last <= 0 ||
 		coin.V7EntryZone.Lower <= 0 || coin.V7EntryZone.Upper <= 0 {
 		return true
 	}
-	lower, upper := coin.V7EntryZone.Lower, coin.V7EntryZone.Upper
-	if lower > upper {
-		lower, upper = upper, lower
-	}
-	return coin.V7PriceContext.Last >= lower && coin.V7PriceContext.Last <= upper
+	return HunterV7CandidateInsideEntryZone(coin, coin.V7PriceContext.Last)
 }
 
 func hunterV7TrendBreakoutStrongFlowReviewable(coin CandidateCoin) bool {

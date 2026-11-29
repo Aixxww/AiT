@@ -25,6 +25,9 @@ type V7ConfirmFacts struct {
 	SetupType V7SetupType
 	Price     float64
 	EntryZone V7PriceZone
+	// ATR15m is the candidate's own absolute ATR14(15m) for continuation-zone
+	// band checks (U10 / P1-2); <= 0 fails closed to the raw entry zone.
+	ATR15m float64
 	// TakerBuy15m is the latest 15m taker-buy ratio (0-1); <= 0 = unavailable.
 	TakerBuy15m float64
 	// OIDelta1h is the 1h OI change in percent; HasOIDelta1h says it is known.
@@ -65,10 +68,13 @@ var v7SharedConfirmPredicates = map[string]v7ConfirmPredicate{
 	"live_price_in_entry_zone": func(code string, f V7ConfirmFacts) (V7ConfirmationCheck, bool) {
 		z := f.EntryZone
 		check := V7ConfirmationCheck{Code: code, Actual: f.Price, Threshold: z.Upper, Severity: V7ConfirmReviewWait, Reason: "live price must be inside entry zone"}
-		if f.Price <= 0 || z.Lower <= 0 || z.Upper <= z.Lower {
+		if f.Price <= 0 || z.Lower <= 0 || z.Upper <= 0 || z.Upper < z.Lower {
 			return check, false
 		}
-		check.Passed = f.Price >= z.Lower && f.Price <= z.Upper
+		if z.Upper == z.Lower && (!V7IsContinuationSetup(f.SetupType) || !v7ValidPositive(f.ATR15m)) {
+			return check, false
+		}
+		check.Passed = V7PriceInsideEntryZone(f.Price, z, f.Direction, f.SetupType, f.ATR15m)
 		return check, true
 	},
 
@@ -576,11 +582,13 @@ func v7ScoringConfirmFacts(sig *V7SignalOutput, ctx *V7SymbolContext) V7ConfirmF
 	if ctx.ClosedConfirmTimeframes != nil {
 		volBurst = ctx.ClosedVolumeBurst15m
 	}
+	atr15m := v7ScoringATR15m(sig, ctx)
 	f := V7ConfirmFacts{
 		Direction:      sig.Direction,
 		SetupType:      sig.SetupType,
 		Price:          ctx.CurrentPrice,
 		EntryZone:      sig.EntryZone,
+		ATR15m:         atr15m,
 		TakerBuy15m:    ctx.TakerBuy15m,
 		VolumeBurst15m: volBurst,
 	}

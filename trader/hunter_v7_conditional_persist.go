@@ -106,6 +106,11 @@ func (at *AutoTrader) closePendingEntryRecord(p *hunterV7PendingEntry, status, n
 // freshness/confirmations instead of trusting registration-time evidence, and
 // last price plus price/snapshot age are updated from the latest snapshot.
 func (at *AutoTrader) fireTimeCandidate(p *hunterV7PendingEntry, now time.Time) kernel.CandidateCoin {
+	c, _ := at.fireTimeCandidateWithPrice(p, now)
+	return c
+}
+
+func (at *AutoTrader) fireTimeCandidateWithPrice(p *hunterV7PendingEntry, now time.Time) (kernel.CandidateCoin, float64) {
 	c := p.Candidate
 	if c.V7PriceContext != nil {
 		pc := *c.V7PriceContext
@@ -172,10 +177,19 @@ func (at *AutoTrader) fireTimeCandidate(p *hunterV7PendingEntry, now time.Time) 
 	sym := at.latestSymbolSnapshot(p.Decision.Symbol)
 	if sym == nil {
 		at.applyMissingFireSnapshotAge(&c, p, now)
-		return c
+		if p.FiredBarClose > 0 {
+			return c, p.FiredBarClose
+		}
+		return c, 0
 	}
-	if sym.Price > 0 && c.V7PriceContext != nil {
+	firePrice := sym.Price
+	if sym.Price > 0 {
+		if c.V7PriceContext == nil {
+			c.V7PriceContext = &local.V7PriceContext{}
+		}
 		c.V7PriceContext.Last = sym.Price
+	} else if p.FiredBarClose > 0 {
+		firePrice = p.FiredBarClose
 	}
 	if !sym.Timestamp.IsZero() {
 		age := now.Sub(sym.Timestamp).Milliseconds()
@@ -187,7 +201,7 @@ func (at *AutoTrader) fireTimeCandidate(p *hunterV7PendingEntry, now time.Time) 
 	} else {
 		at.applyMissingFireSnapshotAge(&c, p, now)
 	}
-	return c
+	return c, firePrice
 }
 
 // applyMissingFireSnapshotAge ensures that when no fire-time snapshot

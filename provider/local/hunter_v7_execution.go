@@ -26,18 +26,22 @@ func finalizeV7SignalForExecution(sig *V7SignalOutput, ctx *V7SymbolContext, cfg
 
 	thresholds := cfg.GetSetupThresholds(sig.SetupType)
 	thresholds = fundingFastTrackThresholds(sig, thresholds)
-	if pos, ok := v7EntryZonePositionPct(sig, ctx.CurrentPrice); ok {
-		if sig.Direction == V7DirShort && thresholds.MinZonePosShort > 0 && int(pos) < thresholds.MinZonePosShort {
-			quality = worseV7ExecutionQuality(quality, V7ExecWatchOnly)
-			sig.Status = V7StatusWaitConfirm
-			sig.ReasonCodes = appendIfMissing(sig.ReasonCodes, "wait_zone_retest_required")
-			sig.RiskTags = appendIfMissing(sig.RiskTags, "not_near_short_retest_zone")
-		}
-		if sig.Direction == V7DirLong && thresholds.MaxZonePosLong < 100 && int(pos) > thresholds.MaxZonePosLong {
-			quality = worseV7ExecutionQuality(quality, V7ExecWatchOnly)
-			sig.Status = V7StatusWaitConfirm
-			sig.ReasonCodes = appendIfMissing(sig.ReasonCodes, "wait_reclaim_or_lower_zone_required")
-			sig.RiskTags = appendIfMissing(sig.RiskTags, "not_near_long_reclaim_zone")
+	// U10b Fix 1: MinZonePosShort / MaxZonePosLong are pullback-retest rules
+	// and must not downgrade confirmed within-band breakout continuation entries.
+	if !V7PriceInContinuationBreakoutBand(ctx.CurrentPrice, sig.EntryZone, sig.Direction, sig.SetupType, v7ScoringATR15m(sig, ctx)) {
+		if pos, ok := v7EntryZonePositionPct(sig, ctx.CurrentPrice); ok {
+			if sig.Direction == V7DirShort && thresholds.MinZonePosShort > 0 && int(pos) < thresholds.MinZonePosShort {
+				quality = worseV7ExecutionQuality(quality, V7ExecWatchOnly)
+				sig.Status = V7StatusWaitConfirm
+				sig.ReasonCodes = appendIfMissing(sig.ReasonCodes, "wait_zone_retest_required")
+				sig.RiskTags = appendIfMissing(sig.RiskTags, "not_near_short_retest_zone")
+			}
+			if sig.Direction == V7DirLong && thresholds.MaxZonePosLong < 100 && int(pos) > thresholds.MaxZonePosLong {
+				quality = worseV7ExecutionQuality(quality, V7ExecWatchOnly)
+				sig.Status = V7StatusWaitConfirm
+				sig.ReasonCodes = appendIfMissing(sig.ReasonCodes, "wait_reclaim_or_lower_zone_required")
+				sig.RiskTags = appendIfMissing(sig.RiskTags, "not_near_long_reclaim_zone")
+			}
 		}
 	}
 

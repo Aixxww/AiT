@@ -151,7 +151,10 @@ func EvaluateV7Confirmations(sig *V7SignalOutput, ctx *V7SymbolContext, cfg V7Co
 	})
 
 	thresholds := cfg.GetSetupThresholds(sig.SetupType)
-	if summary.EntryZonePosition > 0 || (sig.EntryZone.Lower > 0 && sig.EntryZone.Upper > sig.EntryZone.Lower) {
+	// U10b Fix 1: MinZonePosShort / MaxZonePosLong are pullback-retest rules
+	// and must not fail review on confirmed within-band breakout continuation entries.
+	if !V7PriceInContinuationBreakoutBand(price, sig.EntryZone, sig.Direction, sig.SetupType, v7ScoringATR15m(sig, ctx)) &&
+		(summary.EntryZonePosition > 0 || (sig.EntryZone.Lower > 0 && sig.EntryZone.Upper > sig.EntryZone.Lower)) {
 		if sig.Direction == V7DirLong && thresholds.MaxZonePosLong < 100 {
 			summary.addCheck(V7ConfirmationCheck{
 				Code:      "long_entry_zone_not_extended",
