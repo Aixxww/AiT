@@ -261,6 +261,16 @@ func (se *SnapshotEngine) GetSnapshot() *datafetch.Snapshot {
 	return se.dataStore.Current()
 }
 
+// SetPinnedDetailSymbols pins symbols into the shared collector's detail set
+// for owner so 5m/15m klines keep flowing for active pending conditional
+// entries regardless of TopNForDetail ranking (U11 F9).
+func (se *SnapshotEngine) SetPinnedDetailSymbols(owner string, symbols []string) {
+	if se == nil || se.source == nil || se.source.collector == nil {
+		return
+	}
+	se.source.collector.SetPinnedDetailSymbols(owner, symbols)
+}
+
 // RefreshSymbolSnapshot refreshes one symbol through the shared DataCollector
 // and patches the latest SnapshotStore entry for execution preflight checks.
 func (se *SnapshotEngine) RefreshSymbolSnapshot(ctx context.Context, symbol string, klineIntervals []datafetch.KlineInterval, refreshSlowDerivatives bool) (*datafetch.SymbolSnapshot, error) {

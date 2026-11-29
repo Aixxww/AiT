@@ -17,7 +17,13 @@ func condTrader(enabled bool) (*AutoTrader, *contextTestTrader, *[]kernel.Decisi
 	at.id, at.callCount = "tr1", 7
 	at.isRunning = true
 	at.config.StrategyConfig.CoinSource.Hunter = &store.HunterConfig{V7ConditionalEntry: &store.V7ConditionalEntryConfig{Enabled: enabled}}
-	ex := &contextTestTrader{}
+	ex := &contextTestTrader{
+		balance: map[string]interface{}{
+			"availableBalance":   1000.0,
+			"totalEquity":        1000.0,
+			"totalWalletBalance": 1000.0,
+		},
+	}
 	at.trader = ex
 	var fired []kernel.Decision
 	at.conditional.execute = func(_ *kernel.Context, d *kernel.Decision, _ string, _ *store.DecisionAction) error {

@@ -55,6 +55,14 @@ func v7ClosedKlines(bars []datafetch.Kline, atMs int64) []datafetch.Kline {
 	return v7ClosedKlinesForTF(bars, "", atMs)
 }
 
+// V7ClosedKlinesForTF is the exported U5 closed-bar kline filter: it drops
+// trailing forming bars whose CloseTime >= atMs (or OpenTime + interval > atMs
+// when CloseTime is unset). Shared by scan, live-confirm, and conditional-entry
+// evaluation so forming bars never satisfy closed-bar predicates.
+func V7ClosedKlinesForTF(bars []datafetch.Kline, tf string, atMs int64) []datafetch.Kline {
+	return v7ClosedKlinesForTF(bars, tf, atMs)
+}
+
 // v7ClosedKlinesForTF drops trailing bars that had not closed at atMs. When
 // CloseTime is populated (> 0) a bar is forming if CloseTime >= atMs; when
 // CloseTime is 0 but OpenTime and tf interval are known, a bar is forming if

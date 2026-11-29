@@ -52,6 +52,19 @@ const (
 	// LifecycleEntrySourceGuardConfirmReroute identifies a persisted
 	// PositionLifecycle pending_entry row registered via P0-2 guard-veto reroute.
 	LifecycleEntrySourceGuardConfirmReroute = "rerouted_conditional_entry"
+
+	// V7BlockedReasonLadderReboundConditional marks a decision action
+	// registered as a U9 pullback conditional entry from a native ladder
+	// rebound_pending candidate (U11 / P1-1).
+	V7BlockedReasonLadderReboundConditional = "ladder_rebound_pullback_conditional"
+	// LifecycleEntrySourceLadderReboundPullback identifies a persisted
+	// PositionLifecycle pending_entry row registered via the U11/P1-1 ladder
+	// rebound pullback conditional path.
+	LifecycleEntrySourceLadderReboundPullback = "ladder_rebound_pullback"
+	// V7ConditionalModePullbackRejection identifies a pending conditional entry
+	// that fires only when BOTH zone re-entry and a closed-bar rejection
+	// confirmation occur on 5m/15m closed bars (U11 / P1-1).
+	V7ConditionalModePullbackRejection = "pullback_zone_reentry_rejection"
 )
 
 // EffectiveV7ConditionalEntry returns the config with defaults filled in

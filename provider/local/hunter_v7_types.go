@@ -370,6 +370,9 @@ type V7ExecutionTimeframeSummary struct {
 	Timeframe         string  `json:"timeframe"`
 	CandleCount       int     `json:"candle_count"`
 	LastClose         float64 `json:"last_close"`
+	LastOpen          float64 `json:"-"` // Latest closed bar open (U11 pullback rejection; omitted from JSON goldens)
+	LastHigh          float64 `json:"-"` // Latest closed bar high (U11 pullback rejection; omitted from JSON goldens)
+	LastLow           float64 `json:"-"` // Latest closed bar low (U11 pullback rejection; omitted from JSON goldens)
 	LastCloseTimeUnix int64   `json:"last_close_time_unix,omitempty"`
 	RecentHigh3       float64 `json:"recent_high3,omitempty"`
 	RecentLow3        float64 `json:"recent_low3,omitempty"`

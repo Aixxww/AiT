@@ -11,6 +11,7 @@ import (
 	"github.com/Aixxww/AiT/datafetch"
 	"github.com/Aixxww/AiT/kernel"
 	"github.com/Aixxww/AiT/logger"
+	"github.com/Aixxww/AiT/provider/local"
 	"github.com/Aixxww/AiT/store"
 )
 
@@ -54,9 +55,18 @@ type hunterV7PendingEntry struct {
 	// U9 P0-2: provenance when registered via confirmation-only guard-veto reroute.
 	ReroutedFromGuard bool
 	ReroutedBlockCode string
-	// Fire-time closed 1m bar evidence (in-memory only, populated when triggered).
+	// U11 P1-1: provenance & closed-bar pullback state for ladder rebound
+	// pullback conditional entries.
+	ConditionalSource string // e.g. store.LifecycleEntrySourceLadderReboundPullback
+	TriggerMode       string // "" = 1m close-through; store.V7ConditionalModePullbackRejection = re-entry + closed-bar rejection
+	ReentryObserved   bool   // true once a post-registration closed bar re-entered [Lower, Upper]
+	Last5mBarClose    int64  // close time (ms) of the last 5m candle processed
+	Last15mBarClose   int64  // close time (ms) of the last 15m candle processed
+	// Fire-time closed bar evidence (in-memory only, populated when triggered).
 	FiredBarClose     float64
 	FiredBarCloseTime int64
+	FiredBarTF        string
+	FiredBarEvidence  *local.V7ConfirmBarEvidence
 }
 
 func pendingEntryKey(symbol, side string) string { return strings.ToUpper(symbol) + "|" + side }
@@ -68,9 +78,65 @@ type hunterV7ConditionalState struct {
 	// execution phase (opens, the decision record and its cycle number).
 	entryMu sync.Mutex
 	// test hooks
-	bars    func(symbol string) []datafetch.Kline
-	latest  func(symbol string) *datafetch.SymbolSnapshot // fire-time snapshot (AUD-C6)
-	execute func(ctx *kernel.Context, decision *kernel.Decision, side string, record *store.DecisionAction) error
+	bars     func(symbol string) []datafetch.Kline
+	barsByTF func(symbol, tf string) []datafetch.Kline    // optional multi-TF bars hook (U11 pullback rejection)
+	latest   func(symbol string) *datafetch.SymbolSnapshot // fire-time snapshot (AUD-C6)
+	execute  func(ctx *kernel.Context, decision *kernel.Decision, side string, record *store.DecisionAction) error
+	pinHook  func(owner string, symbols []string) // optional test hook for F9 detail pinning
+}
+
+func (at *AutoTrader) pendingSymbolListLocked() []string {
+	if len(at.conditional.pending) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(at.conditional.pending))
+	syms := make([]string, 0, len(at.conditional.pending))
+	for _, p := range at.conditional.pending {
+		if p == nil {
+			continue
+		}
+		sym := strings.ToUpper(strings.TrimSpace(p.Decision.Symbol))
+		if sym == "" {
+			continue
+		}
+		if _, dup := seen[sym]; dup {
+			continue
+		}
+		seen[sym] = struct{}{}
+		syms = append(syms, sym)
+	}
+	sort.Strings(syms)
+	return syms
+}
+
+// syncPendingDetailPins pins all currently pending conditional-entry symbols
+// into the SnapshotEngine detail set so 5m/15m klines keep flowing for the
+// full pending window regardless of TopNForDetail ranking (U11 F9).
+func (at *AutoTrader) syncPendingDetailPins(symbols []string) {
+	owner := "conditional:" + at.id
+	if at.conditional.pinHook != nil {
+		at.conditional.pinHook(owner, symbols)
+		return
+	}
+	if se := at.GetSnapshotEngine(); se != nil {
+		se.SetPinnedDetailSymbols(owner, symbols)
+	}
+}
+
+// syncPendingDetailPinsLocked atomically snapshots at.conditional.pending and
+// updates this trader's owner-scoped detail-set pins while holding
+// at.conditional.mu so concurrent registrations and monitor expiries cannot
+// overwrite pins out of order (U11c N2).
+func (at *AutoTrader) syncPendingDetailPinsLocked() {
+	at.syncPendingDetailPins(at.pendingSymbolListLocked())
+}
+
+// clearPendingDetailPins unpins this trader's owner-scoped detail symbols on
+// the shared DataCollector under at.conditional.mu (U11c N2).
+func (at *AutoTrader) clearPendingDetailPins() {
+	at.conditional.mu.Lock()
+	defer at.conditional.mu.Unlock()
+	at.syncPendingDetailPins(nil)
 }
 
 func (at *AutoTrader) conditionalEntryConfig() store.V7ConditionalEntryConfig {
@@ -147,6 +213,54 @@ func hunterV7RerouteTriggerPrice(candidate *kernel.CandidateCoin, decision *kern
 	return edge
 }
 
+// hunterV7TighterInvalidation applies the U9b rule: invalidation is the tighter
+// of candidate geometry invalidation and LLM decision.StopLoss relative to
+// trigger (SHORT: min; LONG: max), failing closed if either lies on the wrong
+// side of trigger or both are unset.
+func hunterV7TighterInvalidation(side string, trigger, geomInval, decisionSL float64) (float64, bool) {
+	if !(trigger > 0) {
+		return 0, false
+	}
+	inval := geomInval
+	hasSL := decisionSL > 0
+	if inval <= 0 {
+		if hasSL {
+			inval = decisionSL
+		} else {
+			return 0, false
+		}
+	}
+	switch side {
+	case "long":
+		if !(inval < trigger) {
+			return 0, false
+		}
+		if hasSL {
+			if !(decisionSL < trigger) {
+				return 0, false
+			}
+			if decisionSL > inval {
+				inval = decisionSL
+			}
+		}
+	case "short":
+		if !(inval > trigger) {
+			return 0, false
+		}
+		if hasSL {
+			if !(decisionSL > trigger) {
+				return 0, false
+			}
+			if decisionSL < inval {
+				inval = decisionSL
+			}
+		}
+	default:
+		return 0, false
+	}
+	return inval, true
+}
+
 // hunterV7RerouteGeometry validates that the candidate/decision carries both a
 // valid predicate-edge trigger price and valid directional invalidation/stop
 // geometry relative to that trigger before attempting a P0-2 reroute. When
@@ -157,45 +271,17 @@ func hunterV7RerouteGeometry(candidate *kernel.CandidateCoin, decision *kernel.D
 	if !(trigger > 0) {
 		return 0, 0, false
 	}
+	var geomInval, decisionSL float64
 	if decision != nil && decision.HunterV7InvalidationPrice > 0 {
-		inval = decision.HunterV7InvalidationPrice
+		geomInval = decision.HunterV7InvalidationPrice
 	} else if candidate != nil && candidate.V7Invalidation.Price > 0 {
-		inval = candidate.V7Invalidation.Price
+		geomInval = candidate.V7Invalidation.Price
 	}
-	hasSL := decision != nil && decision.StopLoss > 0
-	if inval <= 0 {
-		if hasSL {
-			inval = decision.StopLoss
-		} else {
-			return 0, 0, false
-		}
+	if decision != nil && decision.StopLoss > 0 {
+		decisionSL = decision.StopLoss
 	}
-	switch side {
-	case "long":
-		if !(inval < trigger) {
-			return 0, 0, false
-		}
-		if hasSL {
-			if !(decision.StopLoss < trigger) {
-				return 0, 0, false
-			}
-			if decision.StopLoss > inval {
-				inval = decision.StopLoss
-			}
-		}
-	case "short":
-		if !(inval > trigger) {
-			return 0, 0, false
-		}
-		if hasSL {
-			if !(decision.StopLoss > trigger) {
-				return 0, 0, false
-			}
-			if decision.StopLoss < inval {
-				inval = decision.StopLoss
-			}
-		}
-	default:
+	inval, ok = hunterV7TighterInvalidation(side, trigger, geomInval, decisionSL)
+	if !ok {
 		return 0, 0, false
 	}
 	return trigger, inval, true
@@ -253,6 +339,9 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 		return fmt.Errorf("❌ [HUNTER V7 CONDITIONAL] %s %s blocked: candidate is conditional on its trigger but conditional entry is disabled (%w)",
 			decision.Symbol, decision.Action, errConditionalEntryDisabled)
 	}
+	if at.trader == nil {
+		return fmt.Errorf("failed to get positions: trader unavailable")
+	}
 	positions, err := at.trader.GetPositions()
 	if err != nil {
 		return fmt.Errorf("failed to get positions: %w", err)
@@ -261,6 +350,24 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 		if pos["symbol"] == decision.Symbol && pos["side"] == side {
 			return fmt.Errorf("❌ %s already has %s position, close it first", decision.Symbol, side)
 		}
+	}
+	// U11 F10 / U11c N1: fetch account balance and apply the exact same Stage-C
+	// reductions and exchange leverage cap that the market open path applies
+	// before enforceMaxMarginUsage, before acquiring conditional.mu. Fail closed
+	// when MaxMarginUsage > 0 and balance cannot be fetched.
+	var balance map[string]interface{}
+	marginGateEnabled := at.config.StrategyConfig != nil && at.resolved().MaxMarginUsage > 0
+	if marginGateEnabled {
+		balance, err = at.trader.GetBalance()
+		if err != nil {
+			return fmt.Errorf("❌ [RISK CONTROL] %s: failed to fetch account balance for pending margin check: %w",
+				marginUsageDataUnavailableCode, err)
+		}
+	} else if b, bErr := at.trader.GetBalance(); bErr == nil {
+		balance = b
+	}
+	if err := at.applyConditionalRegistrationEffectiveSizing(candidate, &storedDecision, balance, trigger, side); err != nil {
+		return err
 	}
 	key := pendingEntryKey(decision.Symbol, side)
 	at.conditional.mu.Lock()
@@ -274,16 +381,34 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 	if err := at.enforceMaxPositions(at.effectivePositionCount(len(positions)) + len(at.conditional.pending)); err != nil {
 		return err
 	}
+	if err := at.enforceConditionalRegistrationMarginUsage(balance, at.pendingConditionalInitialMarginLocked(), storedDecision.PositionSizeUSD, storedDecision.Leverage); err != nil {
+		return err
+	}
+	isLadderPullback := !opts.ReroutedFromGuard &&
+		(candidate.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback ||
+			decision.HunterV7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback)
+
 	inval := decision.HunterV7InvalidationPrice
 	if opts.ReroutedFromGuard && opts.InvalidationOverride > 0 {
 		inval = opts.InvalidationOverride
+	} else if isLadderPullback {
+		geomInval := inval
+		if geomInval <= 0 && candidate.V7Invalidation.Price > 0 {
+			geomInval = candidate.V7Invalidation.Price
+		}
+		tighter, ok := hunterV7TighterInvalidation(side, trigger, geomInval, decision.StopLoss)
+		if !ok {
+			return fmt.Errorf("❌ [HUNTER V7 CONDITIONAL] %s %s blocked: invalid pullback invalidation/stop geometry relative to trigger %.8f (conditional_contract_mismatch)",
+				decision.Symbol, decision.Action, trigger)
+		}
+		inval = tighter
 	} else if inval <= 0 && opts.InvalidationOverride > 0 {
 		inval = opts.InvalidationOverride
 	}
 	if inval <= 0 {
 		inval = decision.StopLoss
 	}
-	if opts.ReroutedFromGuard || storedDecision.HunterV7InvalidationPrice <= 0 {
+	if opts.ReroutedFromGuard || isLadderPullback || storedDecision.HunterV7InvalidationPrice <= 0 {
 		storedDecision.HunterV7InvalidationPrice = inval
 	}
 	storedDecision.HunterV7IntentKey = at.openIntentKey(decision, side) + "|conditional"
@@ -298,15 +423,31 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 		ReroutedFromGuard: opts.ReroutedFromGuard,
 		ReroutedBlockCode: opts.ReroutedBlockCode,
 	}
+	if isLadderPullback {
+		p.ConditionalSource = store.LifecycleEntrySourceLadderReboundPullback
+		p.TriggerMode = store.V7ConditionalModePullbackRejection
+		p.ArmedAt = now
+	}
 	at.persistPendingEntry(p) // AUD-C6
 	at.conditional.pending[key] = p
+	at.syncPendingDetailPinsLocked()
 	if record != nil {
 		record.ConditionalPending = true
 		record.Price = trigger
+		if storedDecision.Leverage > 0 {
+			record.Leverage = storedDecision.Leverage
+		}
+		if isLadderPullback {
+			record.BlockedReasonCode = store.V7BlockedReasonLadderReboundConditional
+			record.ConditionalRerouteSource = store.LifecycleEntrySourceLadderReboundPullback
+		}
 	}
 	if opts.ReroutedFromGuard {
 		logger.Infof("  ⏳ [HUNTER V7 CONDITIONAL] %s %s pending (rerouted_conditional_entry blocker=%s): enters on a 1m close through %.8f, cancelled at %.8f, expires %s",
 			decision.Symbol, side, opts.ReroutedBlockCode, trigger, inval, p.ExpiresAt.Format(time.RFC3339))
+	} else if isLadderPullback {
+		logger.Infof("  ⏳ [HUNTER V7 CONDITIONAL] %s %s pending (%s): enters after zone re-entry through %.8f + closed 5m/15m rejection, cancelled at %.8f, expires %s",
+			decision.Symbol, side, store.LifecycleEntrySourceLadderReboundPullback, trigger, inval, p.ExpiresAt.Format(time.RFC3339))
 	} else {
 		logger.Infof("  ⏳ [HUNTER V7 CONDITIONAL] %s %s pending: enters on a 1m close through %.8f, cancelled at %.8f, expires %s",
 			decision.Symbol, side, trigger, inval, p.ExpiresAt.Format(time.RFC3339))
@@ -315,7 +456,14 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 }
 
 func (at *AutoTrader) conditionalBars(symbol string) []datafetch.Kline {
-	if at.conditional.bars != nil {
+	return at.conditionalBarsTF(symbol, "1m")
+}
+
+func (at *AutoTrader) conditionalBarsTF(symbol, tf string) []datafetch.Kline {
+	if at.conditional.barsByTF != nil {
+		return at.conditional.barsByTF(symbol, tf)
+	}
+	if tf == "1m" && at.conditional.bars != nil {
 		return at.conditional.bars(symbol)
 	}
 	se := at.snapshotEngine
@@ -329,14 +477,17 @@ func (at *AutoTrader) conditionalBars(symbol string) []datafetch.Kline {
 	if snap == nil || snap.Symbols == nil || snap.Symbols[symbol] == nil {
 		return nil
 	}
-	return snap.Symbols[symbol].Klines["1m"]
+	return snap.Symbols[symbol].Klines[tf]
 }
 
-// checkHunterV7ConditionalEntries processes the completed 1m candles of
-// every pending entry and fires, cancels or expires it.
+// checkHunterV7ConditionalEntries processes completed candles of every pending
+// entry and fires, cancels or expires it. Standard entries check 1m close
+// through trigger; U11 pullback entries require BOTH zone re-entry and closed
+// 5m/15m rejection confirmation evaluated via U5 shared helpers.
 func (at *AutoTrader) checkHunterV7ConditionalEntries(now time.Time) {
 	nowMs := now.UnixMilli()
 	var fire []hunterV7PendingEntry
+	pinsDirty := false
 	at.conditional.mu.Lock()
 	keys := make([]string, 0, len(at.conditional.pending))
 	for k := range at.conditional.pending {
@@ -347,8 +498,26 @@ func (at *AutoTrader) checkHunterV7ConditionalEntries(now time.Time) {
 		p := at.conditional.pending[k]
 		if !now.Before(p.ExpiresAt) {
 			delete(at.conditional.pending, k)
+			pinsDirty = true
 			logger.Infof("  ⌛ [HUNTER V7 CONDITIONAL] %s %s expired without a trigger close", p.Decision.Symbol, p.Side)
 			at.closePendingEntryRecord(p, store.LifecycleStatusEntryCancelled, "expired without a trigger close")
+			continue
+		}
+		if p.TriggerMode == store.V7ConditionalModePullbackRejection {
+			prevReentry := p.ReentryObserved
+			prev1m, prev5m, prev15m := p.LastBarClose, p.Last5mBarClose, p.Last15mBarClose
+			if firedCopy, cancelled, cancelNote := at.evaluatePullbackPendingEntry(p, nowMs); cancelled {
+				delete(at.conditional.pending, k)
+				pinsDirty = true
+				logger.Infof("  ✖ [HUNTER V7 CONDITIONAL] %s %s cancelled: %s", p.Decision.Symbol, p.Side, cancelNote)
+				at.closePendingEntryRecord(p, store.LifecycleStatusEntryCancelled, cancelNote)
+			} else if firedCopy != nil {
+				delete(at.conditional.pending, k)
+				pinsDirty = true
+				fire = append(fire, *firedCopy)
+			} else if p.ReentryObserved != prevReentry || p.LastBarClose != prev1m || p.Last5mBarClose != prev5m || p.Last15mBarClose != prev15m {
+				at.updatePersistedPendingEntry(p)
+			}
 			continue
 		}
 		bars := append([]datafetch.Kline(nil), at.conditionalBars(p.Decision.Symbol)...)
@@ -362,6 +531,7 @@ func (at *AutoTrader) checkHunterV7ConditionalEntries(now time.Time) {
 			p.LastBarClose = b.CloseTime
 			if (long && b.Low <= p.Invalidation) || (!long && b.High >= p.Invalidation) {
 				delete(at.conditional.pending, k)
+				pinsDirty = true
 				logger.Infof("  ✖ [HUNTER V7 CONDITIONAL] %s %s cancelled: invalidation %.8f touched before the trigger", p.Decision.Symbol, p.Side, p.Invalidation)
 				at.closePendingEntryRecord(p, store.LifecycleStatusEntryCancelled, "invalidation touched before the trigger")
 				break
@@ -371,6 +541,7 @@ func (at *AutoTrader) checkHunterV7ConditionalEntries(now time.Time) {
 			}
 			if (long && b.Close >= p.Trigger) || (!long && b.Close <= p.Trigger) {
 				delete(at.conditional.pending, k) // removed before sending: executes at most once
+				pinsDirty = true
 				firedCopy := *p
 				firedCopy.FiredBarClose = b.Close
 				firedCopy.FiredBarCloseTime = b.CloseTime
@@ -379,10 +550,178 @@ func (at *AutoTrader) checkHunterV7ConditionalEntries(now time.Time) {
 			}
 		}
 	}
+	if pinsDirty {
+		at.syncPendingDetailPinsLocked()
+	}
 	at.conditional.mu.Unlock()
 	for i := range fire {
 		at.executeHunterV7PendingEntry(&fire[i])
 	}
+}
+
+type pullbackBarEvent struct {
+	tf      string
+	tfRank  int // 0=1m, 1=5m, 2=15m tie-break
+	closeMs int64
+	idx     int // index inside closedByTF[tf]
+	bar     datafetch.Kline
+}
+
+func pullbackBarCloseMs(b datafetch.Kline, tf string) int64 {
+	if b.CloseTime > 0 {
+		return b.CloseTime
+	}
+	if b.OpenTime <= 0 {
+		return 0
+	}
+	switch tf {
+	case "1m":
+		return b.OpenTime + 60_000 - 1
+	case "5m":
+		return b.OpenTime + 300_000 - 1
+	case "15m":
+		return b.OpenTime + 900_000 - 1
+	default:
+		return 0
+	}
+}
+
+func klineToV7Bar(b datafetch.Kline) local.V7Bar {
+	return local.V7Bar{
+		OpenTime:  b.OpenTime,
+		CloseTime: b.CloseTime,
+		Open:      b.Open,
+		High:      b.High,
+		Low:       b.Low,
+		Close:     b.Close,
+		Volume:    b.Volume,
+	}
+}
+
+// evaluatePullbackPendingEntry evaluates a U11/P1-1 pullback conditional entry
+// over strictly closed 1m/5m/15m bars in chronological order. Stop-first
+// invalidation runs on every unseen closed bar; firing requires BOTH (a) zone
+// re-entry into [Lower, Upper] AND (b) closed 5m/15m rejection confirmation via
+// local.V7EvaluateSharedConfirmation(local.V7ConfirmPullbackRejection, ...).
+func (at *AutoTrader) evaluatePullbackPendingEntry(p *hunterV7PendingEntry, nowMs int64) (fired *hunterV7PendingEntry, cancelled bool, cancelNote string) {
+	createdMs := p.CreatedAt.UnixMilli()
+	long := p.Side == "long"
+	dir := local.V7DirShort
+	if long {
+		dir = local.V7DirLong
+	}
+
+	tfs := []struct {
+		name string
+		rank int
+		last int64
+	}{
+		{"1m", 0, p.LastBarClose},
+		{"5m", 1, p.Last5mBarClose},
+		{"15m", 2, p.Last15mBarClose},
+	}
+
+	closedByTF := make(map[string][]local.V7Bar, 3)
+	var events []pullbackBarEvent
+	for _, tfSpec := range tfs {
+		raw := append([]datafetch.Kline(nil), at.conditionalBarsTF(p.Decision.Symbol, tfSpec.name)...)
+		if len(raw) == 0 {
+			continue
+		}
+		sort.Slice(raw, func(i, j int) bool { return raw[i].OpenTime < raw[j].OpenTime })
+		// U5 shared closed-bar filter: strips any trailing forming bar at nowMs.
+		closed := local.V7ClosedKlinesForTF(raw, tfSpec.name, nowMs)
+		if len(closed) == 0 {
+			continue
+		}
+		v7bars := make([]local.V7Bar, len(closed))
+		for i, b := range closed {
+			v7bars[i] = klineToV7Bar(b)
+			closeMs := pullbackBarCloseMs(b, tfSpec.name)
+			if closeMs <= 0 || closeMs >= nowMs || closeMs <= tfSpec.last || closeMs <= createdMs {
+				continue
+			}
+			events = append(events, pullbackBarEvent{
+				tf:      tfSpec.name,
+				tfRank:  tfSpec.rank,
+				closeMs: closeMs,
+				idx:     i,
+				bar:     b,
+			})
+		}
+		closedByTF[tfSpec.name] = v7bars
+	}
+
+	sort.Slice(events, func(i, j int) bool {
+		if events[i].closeMs != events[j].closeMs {
+			return events[i].closeMs < events[j].closeMs
+		}
+		return events[i].tfRank < events[j].tfRank
+	})
+
+	for _, ev := range events {
+		switch ev.tf {
+		case "1m":
+			if ev.closeMs > p.LastBarClose {
+				p.LastBarClose = ev.closeMs
+			}
+		case "5m":
+			if ev.closeMs > p.Last5mBarClose {
+				p.Last5mBarClose = ev.closeMs
+			}
+		case "15m":
+			if ev.closeMs > p.Last15mBarClose {
+				p.Last15mBarClose = ev.closeMs
+			}
+		}
+
+		// Stop-first invalidation check on every closed bar.
+		if (long && ev.bar.Low <= p.Invalidation) || (!long && ev.bar.High >= p.Invalidation) {
+			return nil, true, fmt.Sprintf("invalidation %.8f touched before pullback rejection trigger", p.Invalidation)
+		}
+		// AUD-C6 restart rule: pre-re-arm candles can cancel, never advance or fire.
+		if !p.ArmedAt.IsZero() && ev.closeMs <= p.ArmedAt.UnixMilli() {
+			continue
+		}
+
+		// Condition (a) (F2): closed bar genuinely re-enters original [Lower, Upper]
+		// (Close inside [Lower, Upper]; a wick-only touch is NOT re-entry).
+		barReentered := local.V7ClosedBarReenteredEntryZone(klineToV7Bar(ev.bar), p.Candidate.V7EntryZone, dir)
+		if barReentered {
+			p.ReentryObserved = true
+		}
+
+		// Condition (b) (F2): closed 5m or 15m rejection confirmation via U5 shared
+		// helper. Re-entry is verified directly on the confirming bar itself so a
+		// sticky flag from an earlier bar can never authorize an out-of-zone fire.
+		if (ev.tf != "5m" && ev.tf != "15m") || !barReentered {
+			continue
+		}
+		tfSummary, ok := local.V7TimeframeFactsFromBars(ev.tf, closedByTF[ev.tf][:ev.idx+1], 0)
+		if !ok {
+			continue
+		}
+		facts := local.V7ConfirmFacts{
+			Direction:  dir,
+			SetupType:  local.V7SetupType(p.Candidate.V7SetupType),
+			EntryZone:  p.Candidate.V7EntryZone,
+			ATR15m:     kernel.HunterV7CandidateATR15m(p.Candidate),
+			Timeframes: map[string]local.V7ExecutionTimeframeSummary{ev.tf: tfSummary},
+		}
+		check, known, predOK := local.V7EvaluateSharedConfirmation(local.V7ConfirmPullbackRejection, facts)
+		if predOK && known && check.Passed {
+			firedCopy := *p
+			firedCopy.FiredBarClose = ev.bar.Close
+			firedCopy.FiredBarCloseTime = ev.closeMs
+			firedCopy.FiredBarTF = ev.tf
+			if check.Evidence != nil {
+				evCopy := *check.Evidence
+				firedCopy.FiredBarEvidence = &evCopy
+			}
+			return &firedCopy, false, ""
+		}
+	}
+	return nil, false, ""
 }
 
 func (at *AutoTrader) executeHunterV7PendingEntry(p *hunterV7PendingEntry) {
@@ -404,6 +743,8 @@ func (at *AutoTrader) executeHunterV7PendingEntry(p *hunterV7PendingEntry) {
 		WhyThisCouldFail: string(d.WhyThisCouldFail)} // #111 S3
 	if p.ReroutedFromGuard {
 		rec.ConditionalRerouteSource = p.ReroutedBlockCode
+	} else if p.ConditionalSource != "" {
+		rec.ConditionalRerouteSource = p.ConditionalSource
 	}
 	fireCand, firePrice := at.fireTimeCandidateWithPrice(p, time.Now())
 	ctx := &kernel.Context{CandidateCoins: []kernel.CandidateCoin{fireCand}}
@@ -426,10 +767,19 @@ func (at *AutoTrader) executeHunterV7PendingEntry(p *hunterV7PendingEntry) {
 		err = fmt.Errorf("execution guard at fire time: %w", err)
 	}
 	line := fmt.Sprintf("⚡ %s %s conditional entry fired on a 1m close through %.8f", d.Symbol, d.Action, p.Trigger)
+	firedNote := fmt.Sprintf("fired on a 1m close through %.8f", p.Trigger)
+	if p.TriggerMode == store.V7ConditionalModePullbackRejection {
+		tf := p.FiredBarTF
+		if tf == "" {
+			tf = "5m"
+		}
+		line = fmt.Sprintf("⚡ %s %s pullback conditional entry fired on closed %s rejection at %.8f (trigger %.8f)", d.Symbol, d.Action, tf, p.FiredBarClose, p.Trigger)
+		firedNote = fmt.Sprintf("fired on closed %s pullback rejection at %.8f (trigger %.8f)", tf, p.FiredBarClose, p.Trigger)
+	}
 	if err != nil {
 		at.closePendingEntryRecord(p, store.LifecycleStatusEntryCancelled, "failed at trigger: "+err.Error())
 	} else {
-		at.closePendingEntryRecord(p, store.LifecycleStatusEntryFired, fmt.Sprintf("fired on a 1m close through %.8f", p.Trigger))
+		at.closePendingEntryRecord(p, store.LifecycleStatusEntryFired, firedNote)
 	}
 	if err != nil {
 		rec.Error = err.Error()

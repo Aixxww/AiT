@@ -172,9 +172,10 @@ type CandidateCoin struct {
 	// changes tier, RR, or routing on its own).
 	V7PriceOutsideEntryZone bool     `json:"-"`
 	V7RequiredMaxDrift      float64  `json:"-"`
-	V7DriftReference     string   `json:"-"`
-	V7ConditionalEntry   bool     `json:"-"`
-	V7ExpectedR          *float64 `json:"-"`
+	V7DriftReference        string   `json:"-"`
+	V7ConditionalEntry      bool     `json:"-"`
+	V7ConditionalSource     string   `json:"-"`
+	V7ExpectedR             *float64 `json:"-"`
 	V7ExpectedRLower     *float64 `json:"-"`
 	V7CalibrationVersion string   `json:"-"`
 	V7QuoteVolume24h     float64  `json:"-"` // 24h quote volume for adaptive OI threshold
@@ -357,6 +358,7 @@ type Decision struct {
 	HunterV7DriftReference    string  `json:"-"`
 	HunterV7TriggerPrice      float64 `json:"-"`
 	HunterV7ConditionalEntry  bool    `json:"-"`
+	HunterV7ConditionalSource string  `json:"-"`
 	HunterV7InvalidationPrice float64 `json:"-"`
 	// HunterV7HTFGate (#122) is the selected candidate's HTF gate family
 	// (store.V7HTFFamily*) when it trades against its 1h/4h direction, else
@@ -370,6 +372,11 @@ type Decision struct {
 	// backend repair (#92 / AUD-C1). Every repair pass measures entry drift
 	// against it, so passes cannot stack.
 	HunterV7OriginalPrice float64 `json:"-"`
+	// HunterV7RiskSizingMultiplier tracks the cumulative risk-sizing multiplier
+	// already applied by applyHunterV7RiskSizingPolicy (U11c N1) so repeated
+	// guard passes (registration -> fire time) never stack reductions while
+	// still allowing stricter fire-time risk tags to shrink further.
+	HunterV7RiskSizingMultiplier float64 `json:"-"`
 	// HunterV7ChosenRank (#94 / AUD-B8): for an open, the 1-based position
 	// of its selected signal among the prompt's E+R candidates (prompt
 	// order); -1 when the signal is not one of them, 0 for non-opens.
@@ -804,7 +811,9 @@ func AssembleHunterV7CandidateCoins(signals []local.V7SignalOutput, direction st
 			cc.V7SignalClass, cc.V7ClassAdmission = entry.Class, entry.Admission
 		}
 		hunterV7StampCandidateRisk(&cc, geometry)
-		cc.V7ExecutionTier, cc.V7TierReason = classifyHunterV7CandidateTierWithGeometry(cc, geometry)
+		assemblyGeom := geometry
+		assemblyGeom.allowAssemblyReboundPromotion = true
+		cc.V7ExecutionTier, cc.V7TierReason = classifyHunterV7CandidateTierWithGeometry(cc, assemblyGeom)
 		if isHunterV7RRInfeasibleReason(cc.V7TierReason) {
 			rec := buildHunterV7RRVerdictRecord(cc, geometry, cc.V7TierReason, HunterV7RRVerdictStageAssembly, 0, time.Time{})
 			cc.V7RRVerdict = &rec
@@ -814,6 +823,9 @@ func AssembleHunterV7CandidateCoins(signals []local.V7SignalOutput, direction st
 		// entry on the trigger cross instead of being sent at market.
 		cc.V7ConditionalEntry = cc.V7ExecutionTier == hunterV7T2MaxTier &&
 			(cc.V7TierReason == hunterV7T2ConditionalReason(cc) || cc.V7TierReason == hunterV7T2AwaitingTriggerPassThroughReason(cc))
+		// U11 / P1-1 (F5): native ladder rebound pullback conditional rows stamp
+		// strictly at assembly when v7_conditional_entry.enabled is true.
+		hunterV7StampLadderReboundConditionalAtAssembly(&cc, geometry)
 		// U10 / P1-2 assembly-layer out-of-zone marking (marking only: no
 		// tier, RR, or routing change from this flag).
 		if cc.V7PriceContext != nil && cc.V7PriceContext.Last > 0 {
@@ -860,9 +872,21 @@ type HunterV7ExecutionGeometry struct {
 	// SetupOverrides are the per-setup backend RR relaxations (U6, F13).
 	// nil means store.DefaultV7SetupGeometryOverrides.
 	SetupOverrides map[string]store.V7SetupGeometryOverride
+	// ConditionalEntryEnabled reflects v7_conditional_entry.enabled (U11 / P1-1)
+	// independently of ConditionalClasses so ladder rebound pullback eligibility
+	// never widens classes=[TRIGGER].
+	ConditionalEntryEnabled bool
 	// ConditionalClasses are the signal classes that may enter on the
 	// trigger cross (U9; empty = conditional entry off).
 	ConditionalClasses map[string]bool
+	// allowAssemblyReboundPromotion gates U11 ladder rebound promotion strictly
+	// to scan-time assembly (F4). Prompt-final re-tiering and runtime
+	// classifiers leave this false so WATCH candidates never promote there.
+	allowAssemblyReboundPromotion bool
+	// retainAssemblyReboundConditional allows prompt-final re-tiering to
+	// re-validate (retain or demote) a candidate already promoted at assembly
+	// without ever newly promoting an unpromoted candidate (F4).
+	retainAssemblyReboundConditional bool
 }
 
 func HunterV7EffectiveExecutionGeometry(maxTPMovePct, minSLMovePct, maxDriftPct, minRR float64, hunterV7 bool) HunterV7ExecutionGeometry {
@@ -930,7 +954,13 @@ func classifyHunterV7CandidateTierWithGeometry(coin CandidateCoin, geometry Hunt
 	// computed because the geometry is incomplete (rr_unknown), so it never
 	// reaches the LLM as open-review.
 	if tier == "EXECUTABLE" || tier == "REVIEWABLE" {
-		rr, floor, ok := hunterV7BackendCappedRR(coin, geometry)
+		rrCoin := coin
+		if reason == HunterV7AltLadderShortReboundConditionalReason {
+			if trig, ok := hunterV7AltLadderReboundDerivedTrigger(coin); ok {
+				rrCoin.V7RRReferencePrice = trig
+			}
+		}
+		rr, floor, ok := hunterV7BackendCappedRR(rrCoin, geometry)
 		if !ok {
 			return "WATCH", hunterV7RRUnknownReason
 		}
@@ -1032,6 +1062,9 @@ func hunterV7TierRulesEval(coin CandidateCoin, geometry HunterV7ExecutionGeometr
 	if coin.V7Stack != local.V7StackT2 {
 		if reason := hunterV7RequiredConfirmationWaitReason(coin); reason != "" {
 			if hunterV7AltLadderShortReboundPending(coin, reason) {
+				if ok, condReason := hunterV7AltLadderReboundConditionalPromotion(coin, reason, geometry); ok {
+					return "REVIEWABLE", condReason
+				}
 				return "WATCH", "alt_ladder_short_rebound_pending"
 			}
 			if ok, reviewReason := hunterV7LiveConfirmableReviewableReason(coin, reason); ok {
@@ -1425,14 +1458,7 @@ func hunterV7AltLadderShortReboundPending(coin CandidateCoin, waitReason string)
 	if hunterV7AltLadderShortLayeredReleaseOK(coin) {
 		return false
 	}
-	switch waitReason {
-	case "confirmation_missing_no_new_high_after_rejection":
-		return true
-	case "confirmation_missing_5m_or_15m_close_below_trigger":
-		return !hunterV7ConfirmationPassed(coin, "no_new_high_after_rejection")
-	default:
-		return false
-	}
+	return hunterV7AltLadderShortReboundMissingMatch(coin, waitReason)
 }
 
 func hunterV7ConfirmationPassed(coin CandidateCoin, code string) bool {

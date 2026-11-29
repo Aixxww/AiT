@@ -118,6 +118,15 @@ func NewDataCollector(cfg CollectorConfig, store *Store) *DataCollector {
 	}
 }
 
+// SetPinnedDetailSymbols pins symbols into the underlying fetcher's detail set
+// for owner so fast 5m/15m klines keep flowing even outside TopNForDetail (F9).
+func (dc *DataCollector) SetPinnedDetailSymbols(owner string, symbols []string) {
+	if dc == nil || dc.fetcher == nil {
+		return
+	}
+	dc.fetcher.SetPinnedDetailSymbols(owner, symbols)
+}
+
 // Start launches all data collection goroutines:
 // 1. Initial REST fetch (blocking, waits for first snapshot)
 // 2. Background REST refresh loop (every RestInterval)

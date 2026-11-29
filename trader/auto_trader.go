@@ -786,8 +786,11 @@ func (at *AutoTrader) Stop() {
 	if at.v7OutcomeCancel != nil {
 		at.v7OutcomeCancel()
 	}
-	close(at.stopMonitorCh) // Notify monitoring goroutine to stop
-	at.monitorWg.Wait()     // Wait for monitoring goroutine to finish
+	if at.stopMonitorCh != nil {
+		close(at.stopMonitorCh) // Notify monitoring goroutine to stop
+	}
+	at.monitorWg.Wait() // Wait for monitoring goroutine to finish
+	at.clearPendingDetailPins()
 	logger.Info("⏹ Automatic trading system stopped")
 }
 

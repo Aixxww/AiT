@@ -843,7 +843,113 @@ func accountMarginFigures(balance map[string]interface{}) (usedMargin, equity fl
 // margin_usage_data_unavailable instead of silently skipping the check.
 // It is only called from the open executors; closes, stop-loss and
 // take-profit paths never consult it.
+// pendingConditionalInitialMarginLocked sums initial margin (PositionSizeUSD /
+// Leverage) reserved by currently pending conditional entries (U11 F10).
+// Caller must hold at.conditional.mu.
+func (at *AutoTrader) pendingConditionalInitialMarginLocked() float64 {
+	total := 0.0
+	for _, p := range at.conditional.pending {
+		if p == nil {
+			continue
+		}
+		if p.Decision.PositionSizeUSD > 0 && p.Decision.Leverage > 0 {
+			total += p.Decision.PositionSizeUSD / float64(p.Decision.Leverage)
+		}
+	}
+	return total
+}
+
+func (at *AutoTrader) pendingConditionalInitialMargin() float64 {
+	at.conditional.mu.Lock()
+	defer at.conditional.mu.Unlock()
+	return at.pendingConditionalInitialMarginLocked()
+}
+
+// applyConditionalRegistrationEffectiveSizing applies the exact same Stage-C
+// sizing reductions and exchange leverage cap that the market open path applies
+// before enforceMaxMarginUsage (U11c N1), so registration-time max_margin_usage
+// checks and stored pending margin (p.Decision.PositionSizeUSD / Leverage)
+// reflect the effective figures the market path will actually execute at fire.
+func (at *AutoTrader) applyConditionalRegistrationEffectiveSizing(candidate *kernel.CandidateCoin, decision *kernel.Decision, balance map[string]interface{}, trigger float64, side string) error {
+	if decision == nil {
+		return nil
+	}
+	// 1. Stage-C guard reductions (same helpers as evaluateHunterV7ExecutionGuardAtPrice).
+	applyHunterV7RiskSizingPolicy(candidate, decision)
+	at.capHunterV7LowLiquidityPosition(decision, candidate)
+
+	// 2. Account-equity position value ratio cap (same derivation as executeOpen*WithRecord).
+	var availableBalance float64
+	var hasAvail bool
+	var equity float64
+	if balance != nil {
+		availableBalance, hasAvail = balance["availableBalance"].(float64)
+		if eq, ok := balance["totalEquity"].(float64); ok && eq > 0 {
+			equity = eq
+		} else if eq, ok := balance["totalWalletBalance"].(float64); ok && eq > 0 {
+			equity = eq
+		} else if hasAvail && availableBalance > 0 {
+			equity = availableBalance
+		}
+	}
+	if equity > 0 {
+		if adjustedSize, wasCapped := at.enforcePositionValueRatio(decision.PositionSizeUSD, equity, decision.Symbol); wasCapped {
+			decision.PositionSizeUSD = adjustedSize
+		}
+	}
+
+	// 3. Exchange leverage cap (same helper as executeOpen*WithRecord).
+	decision.Leverage = at.resolveEffectiveLeverage(decision.Symbol, decision.Leverage)
+
+	// 4. Affordability auto-reduction (same formula as executeOpen*WithRecord).
+	if hasAvail && decision.Leverage > 0 {
+		marginFactor := 1.01/float64(decision.Leverage) + 0.001
+		maxAffordablePositionSize := availableBalance / marginFactor
+		if maxAffordablePositionSize < 0 {
+			maxAffordablePositionSize = 0
+		}
+		if decision.PositionSizeUSD > maxAffordablePositionSize {
+			adjustedSize := maxAffordablePositionSize * 0.98
+			logger.Infof("  ⚠️ [HUNTER V7 CONDITIONAL] Position size %.2f exceeds max affordable %.2f, auto-reducing to %.2f",
+				decision.PositionSizeUSD, maxAffordablePositionSize, adjustedSize)
+			decision.PositionSizeUSD = adjustedSize
+		}
+	}
+
+	// 5. Single-trade loss limit at trigger price (same helper as executeOpen*WithRecord).
+	if equity > 0 && trigger > 0 {
+		if adjustedSize, wasCapped, err := at.enforceSingleTradeLossLimit(decision, trigger, equity, side); err != nil {
+			return err
+		} else if wasCapped {
+			decision.PositionSizeUSD = adjustedSize
+		}
+	}
+	return nil
+}
+
+// enforceConditionalRegistrationMarginUsage applies the max_margin_usage gate
+// during pending conditional entry registration, accounting for all existing
+// pending entries' initial margin (U11 F10). Fails closed when figures are
+// unavailable — never silently skips.
+func (at *AutoTrader) enforceConditionalRegistrationMarginUsage(balance map[string]interface{}, pendingMargin, positionSizeUSD float64, leverage int) error {
+	return at.enforceMaxMarginUsageWithPendingMargin(balance, pendingMargin, positionSizeUSD, leverage)
+}
+
+// enforceMaxMarginUsage checks the strategy's max_margin_usage limit
+// against account-level margin plus any pending conditional entries' reserved
+// initial margin: (usedMargin + pendingMargin + positionSizeUSD/leverage) /
+// equity <= maxMarginUsage. It shares the exact balance-field and
+// used-margin derivation the open path's affordability check uses. A
+// configured value of 0 or negative disables the gate. The gate fails closed:
+// when the account figures cannot be obtained it rejects with
+// margin_usage_data_unavailable instead of silently skipping the check.
+// It is only called from the open executors; closes, stop-loss and
+// take-profit paths never consult it.
 func (at *AutoTrader) enforceMaxMarginUsage(balance map[string]interface{}, positionSizeUSD float64, leverage int) error {
+	return at.enforceMaxMarginUsageWithPendingMargin(balance, at.pendingConditionalInitialMargin(), positionSizeUSD, leverage)
+}
+
+func (at *AutoTrader) enforceMaxMarginUsageWithPendingMargin(balance map[string]interface{}, pendingMargin, positionSizeUSD float64, leverage int) error {
 	if at.config.StrategyConfig == nil {
 		return nil
 	}
@@ -863,10 +969,17 @@ func (at *AutoTrader) enforceMaxMarginUsage(balance map[string]interface{}, posi
 		return fmt.Errorf("❌ [RISK CONTROL] %s: account margin/equity figures unavailable, blocking open (fail closed)",
 			marginUsageDataUnavailableCode)
 	}
+	if pendingMargin < 0 {
+		pendingMargin = 0
+	}
 
 	newInitialMargin := positionSizeUSD / float64(leverage)
-	projectedUsage := (usedMargin + newInitialMargin) / equity
+	projectedUsage := (usedMargin + pendingMargin + newInitialMargin) / equity
 	if projectedUsage > maxMarginUsage {
+		if pendingMargin > 0 {
+			return fmt.Errorf("❌ [RISK CONTROL] %s: projected margin usage %.1f%% (used %.2f + pending %.2f + new initial margin %.2f) / equity %.2f exceeds max_margin_usage %.1f%%",
+				marginUsageExceededCode, projectedUsage*100, usedMargin, pendingMargin, newInitialMargin, equity, maxMarginUsage*100)
+		}
 		return fmt.Errorf("❌ [RISK CONTROL] %s: projected margin usage %.1f%% (used %.2f + new initial margin %.2f) / equity %.2f exceeds max_margin_usage %.1f%%",
 			marginUsageExceededCode, projectedUsage*100, usedMargin, newInitialMargin, equity, maxMarginUsage*100)
 	}
@@ -1861,10 +1974,22 @@ func (at *AutoTrader) evaluateHunterV7ExecutionGuardAtPrice(ctx *kernel.Context,
 	if err := validateHunterV7DecisionSignalContract(candidate, decision); err != nil {
 		return hunterV7GuardOutcome{Err: err, Candidate: candidate}
 	}
+	// U11 F1: a ladder_rebound_pullback conditional candidate must NEVER bypass
+	// conditional registration into a market order if the decision was not
+	// hydrated with matching conditional fields.
+	if firePrice == 0 && candidate.V7ConditionalEntry &&
+		candidate.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback &&
+		!hunterV7IsLadderReboundConditional(candidate, decision) {
+		return hunterV7GuardOutcome{
+			Err: fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: conditional ladder_rebound_pullback candidate requires hydrated conditional decision (signal_contract_mismatch)",
+				candidate.V7SetupType, decision.Symbol),
+			Candidate: candidate,
+		}
+	}
 	// Stage B (live evidence, no mutation) + Stage C (explicit apply): the
 	// fresh_* codes minted here are what the pure freshness/confirmation
 	// checks below consume.
-	if hunterV7OpenNeedsGuardRefresh(candidate) {
+	if hunterV7OpenNeedsGuardRefreshForDecision(candidate, decision) {
 		side := "long"
 		if decision.Action == "open_short" {
 			side = "short"
@@ -1976,7 +2101,12 @@ func (at *AutoTrader) validateHunterV7PostSizingGuardChecksAtPrice(ctx *kernel.C
 	// are pullback-retest rules and do not veto confirmed within-band breakout
 	// continuation entries; otherwise always evaluate at zonePrice — firePrice when
 	// firing, decision reference price otherwise — with no fallback to stale t0 price).
-	if !kernel.HunterV7CandidateInBreakoutBand(*candidate, zonePrice) {
+	// U11 / P1-1 (F3): ladder rebound pullback conditional entries defer
+	// MinZonePosShort ONLY at registration (firePrice == 0); at fire time
+	// (firePrice > 0), the setup zone-position guard is evaluated at firePrice
+	// with full market-path semantics.
+	deferPullbackZonePos := firePrice == 0 && hunterV7IsLadderReboundConditional(candidate, decision)
+	if !deferPullbackZonePos && !kernel.HunterV7CandidateInBreakoutBand(*candidate, zonePrice) {
 		if err := at.validateHunterV7SetupZonePosGuard(candidate, decision, guard, zonePrice); err != nil {
 			return err
 		}
@@ -2074,6 +2204,22 @@ func hunterV7ClosedBarTriggerMatchesSide(code, side string) bool {
 	}
 }
 
+func hunterV7OpenNeedsGuardRefreshForDecision(candidate *kernel.CandidateCoin, decision *kernel.Decision) bool {
+	if candidate == nil {
+		return false
+	}
+	if containsStringValue(candidate.V7RiskTags, "stale_data_risk") && !containsStringValue(candidate.V7ReasonCodes, "fresh_micro_confirmed") {
+		return true
+	}
+	// U11 / P1-1 (F1): at registration time, a hydrated ladder rebound pullback
+	// conditional candidate defers its rebound_pending confirmation gap until
+	// closed-bar pullback+rejection fires; candidate flags alone never waive.
+	if hunterV7IsLadderReboundConditional(candidate, decision) {
+		return false
+	}
+	return hunterV7OpenNeedsGuardRefresh(candidate)
+}
+
 func hunterV7OpenNeedsGuardRefresh(candidate *kernel.CandidateCoin) bool {
 	if candidate == nil {
 		return false
@@ -2105,6 +2251,56 @@ func validateHunterV7RequiredConfirmations(candidate *kernel.CandidateCoin, deci
 	return validateHunterV7RequiredConfirmationsAtPrice(candidate, decision, price)
 }
 
+// hunterV7IsLadderReboundConditional reports whether BOTH the candidate and the
+// hydrated decision represent a registration-time U11/P1-1 ladder rebound
+// pullback conditional entry (F1: candidate flags alone must never waive guards).
+func hunterV7IsLadderReboundConditional(candidate *kernel.CandidateCoin, decision *kernel.Decision) bool {
+	if candidate == nil || decision == nil {
+		return false
+	}
+	return candidate.V7ConditionalEntry &&
+		candidate.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback &&
+		decision.HunterV7ConditionalEntry &&
+		decision.HunterV7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback
+}
+
+// hunterV7PullbackRegistrationDeferredConfirm reports whether a missing review
+// confirmation code is deferred until fire time during registration of a U11
+// ladder rebound pullback conditional entry. All non-rebound confirmations
+// (taker flow, hard RR, etc.) remain strictly enforced at registration time.
+func hunterV7PullbackRegistrationDeferredConfirm(candidate *kernel.CandidateCoin, decision *kernel.Decision, code string, price float64) bool {
+	if !hunterV7IsLadderReboundConditional(candidate, decision) {
+		return false
+	}
+	switch code {
+	case "5m_or_15m_close_below_trigger", "no_new_high_after_rejection":
+		return strings.EqualFold(candidate.Direction, "SHORT")
+	case "5m_or_15m_close_above_trigger", "no_new_low_after_reclaim":
+		return strings.EqualFold(candidate.Direction, "LONG")
+	case "live_price_in_entry_zone":
+		lower, upper := candidate.V7EntryZone.Lower, candidate.V7EntryZone.Upper
+		if lower > upper {
+			lower, upper = upper, lower
+		}
+		// Use the candidate's live price (not decision.Price which is anchored
+		// at the trigger edge for conditional entries) to verify breakout-side
+		// overshoot vs stop-side breach.
+		livePrice := 0.0
+		if candidate.V7PriceContext != nil {
+			livePrice = candidate.V7PriceContext.Last
+		}
+		if livePrice <= 0 {
+			livePrice = price
+		}
+		if strings.EqualFold(candidate.Direction, "SHORT") {
+			return livePrice > 0 && lower > 0 && livePrice < lower
+		}
+		return livePrice > 0 && upper > 0 && livePrice > upper
+	default:
+		return false
+	}
+}
+
 func validateHunterV7RequiredConfirmationsAtPrice(candidate *kernel.CandidateCoin, decision *kernel.Decision, price float64) error {
 	// #133: only machine-verified codes are enforced; an LLM checklist code
 	// (or one never registered) can never block an open on its own.
@@ -2131,6 +2327,9 @@ func validateHunterV7RequiredConfirmationsAtPrice(candidate *kernel.CandidateCoi
 	}
 	for _, check := range summary.MissingReview {
 		if _, ok := required[check.Code]; ok {
+			if hunterV7PullbackRegistrationDeferredConfirm(candidate, decision, check.Code, price) {
+				continue
+			}
 			if hunterV7ReviewableConfirmationSatisfiedByRefreshAtPrice(candidate, check.Code, price) {
 				continue
 			}
@@ -2143,6 +2342,9 @@ func validateHunterV7RequiredConfirmationsAtPrice(candidate *kernel.CandidateCoi
 			continue
 		}
 		if _, ok := required[check.Code]; ok {
+			if hunterV7PullbackRegistrationDeferredConfirm(candidate, decision, check.Code, price) {
+				continue
+			}
 			if hunterV7ReviewableConfirmationSatisfiedByRefreshAtPrice(candidate, check.Code, price) {
 				continue
 			}
@@ -2227,19 +2429,48 @@ func hunterV7ReviewableConfirmationSatisfiedByRefreshAtPrice(candidate *kernel.C
 	return true
 }
 
+func hunterV7PriceInsideOriginalEntryZone(zone local.V7PriceZone, price float64) bool {
+	if !(price > 0 && zone.Lower > 0 && zone.Upper > 0) {
+		return false
+	}
+	lo, hi := zone.Lower, zone.Upper
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	return price >= lo && price <= hi
+}
+
 // validateHunterV7EntryZone enforces entry-zone membership at decision time
 // for live-price (non-conditional) opens that require live_price_in_entry_zone,
 // calling the single shared tolerance-band helper
 // kernel.HunterV7CandidateInsideEntryZone -> local.V7PriceInsideEntryZone
-// (U10 / P1-2).
+// (U10 / P1-2). For U11 pullback conditional entries at fire time (F2),
+// membership is validated strictly against the ORIGINAL entry zone [Lower, Upper].
 func validateHunterV7EntryZone(candidate *kernel.CandidateCoin, decision *kernel.Decision, price float64) error {
-	if candidate == nil || decision == nil || candidate.V7ConditionalEntry {
+	if candidate == nil || decision == nil {
 		return nil
+	}
+	if candidate.V7ConditionalEntry {
+		if candidate.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback {
+			if hunterV7IsLadderReboundConditional(candidate, decision) {
+				return nil
+			}
+		} else {
+			return nil
+		}
 	}
 	if !containsStringValue(candidate.V7RequiredConfirms, "live_price_in_entry_zone") {
 		return nil
 	}
 	if price <= 0 || candidate.V7EntryZone.Lower <= 0 || candidate.V7EntryZone.Upper <= 0 {
+		return nil
+	}
+	if candidate.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback ||
+		decision.HunterV7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback {
+		if !hunterV7PriceInsideOriginalEntryZone(candidate.V7EntryZone, price) {
+			return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: live price %.8f is outside original entry zone [%.8f, %.8f] (live_price_in_entry_zone)",
+				candidate.V7SetupType, decision.Symbol, price, candidate.V7EntryZone.Lower, candidate.V7EntryZone.Upper)
+		}
 		return nil
 	}
 	if !kernel.HunterV7CandidateInsideEntryZone(*candidate, price) {
@@ -2379,9 +2610,14 @@ func applyHunterV7RiskSizingPolicy(candidate *kernel.CandidateCoin, decision *ke
 		apply(0.50, 10, "reviewable_tier")
 	}
 
-	if sizeMultiplier < 1 && decision.PositionSizeUSD > 0 {
+	applied := decision.HunterV7RiskSizingMultiplier
+	if applied <= 0 || applied > 1 {
+		applied = 1.0
+	}
+	if sizeMultiplier < applied && decision.PositionSizeUSD > 0 {
 		oldSize := decision.PositionSizeUSD
-		decision.PositionSizeUSD = oldSize * sizeMultiplier
+		decision.PositionSizeUSD = oldSize * (sizeMultiplier / applied)
+		decision.HunterV7RiskSizingMultiplier = sizeMultiplier
 		logger.Infof("  ⚠️ [HUNTER V7 GUARD] %s %s risk sizing %.2fx (%s): %.2f → %.2f",
 			candidate.V7SetupType, decision.Symbol, sizeMultiplier, strings.Join(reasons, ","), oldSize, decision.PositionSizeUSD)
 	}

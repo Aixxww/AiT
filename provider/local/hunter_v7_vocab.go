@@ -89,6 +89,8 @@ var v7ConfirmVocab = []struct {
 		tagDef("no_new_low_after_reclaim", "required_confirmation", "confirmation", "bullish", V7TagActionRequiredConfirm, "Long reclaim remains valid only if price does not make a new low after reclaim.")},
 	{"no_new_high_after_rejection", V7ConfirmSpec{RefreshSatisfiable: true},
 		tagDef("no_new_high_after_rejection", "required_confirmation", "confirmation", "bearish", V7TagActionRequiredConfirm, "Short rejection remains valid only if price does not make a new high after rejection.")},
+	{V7ConfirmPullbackRejection, V7ConfirmSpec{},
+		tagDef(V7ConfirmPullbackRejection, "required_confirmation", "confirmation", "mixed", V7TagActionRequiredConfirm, "Pullback conditional entry requires a closed 5m or 15m bar showing directional rejection after price re-enters the entry zone.")},
 }
 
 // v7ConfirmCodes registers the remaining emitted codes (#133 / naming

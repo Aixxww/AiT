@@ -119,6 +119,14 @@ func (e *StrategyEngine) finalizeHunterV7Tiers(ctx *Context, positionSymbols map
 		c.V7ConfirmTimeframes = cloneV7TimeframeMap(it.Coin.V7ConfirmTimeframes)
 		c.V7RRReferencePrice = it.Coin.V7RRReferencePrice
 		c.V7PriceOutsideEntryZone = it.Coin.V7PriceOutsideEntryZone
+		// F5: preserve HEAD stamping semantics for #162/T2 and all non-ladder
+		// candidates; write back conditional fields ONLY for U11 ladder rebound
+		// candidates whose stale stamp may have been cleared at prompt-final.
+		if c.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback {
+			c.V7ConditionalEntry = it.Coin.V7ConditionalEntry
+			c.V7ConditionalSource = it.Coin.V7ConditionalSource
+			c.V7TriggerPrice = it.Coin.V7TriggerPrice
+		}
 	}
 	ctx.CandidateCoins = coins
 	ctx.hunterV7Final = &hunterV7FinalTiers{items: items}

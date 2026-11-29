@@ -376,6 +376,7 @@ func HunterV7ConfirmFactsAt(coin CandidateCoin, data *market.Data, price float64
 			bars[i] = local.V7Bar{
 				OpenTime:  k.Time,
 				CloseTime: closeTimeMs,
+				Open:      k.Open,
 				High:      k.High,
 				Low:       k.Low,
 				Close:     k.Close,

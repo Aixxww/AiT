@@ -3,6 +3,7 @@ package datafetch
 import (
 	"math"
 	"sort"
+	"strings"
 )
 
 // selectDetailSymbols picks up to limit detail symbols by quota (volume,
@@ -93,6 +94,43 @@ func selectDetailSymbols(
 		return bucketOf[a] < bucketOf[b]
 	})
 	return selected
+}
+
+// mergePinnedDetailSymbols (U11 F9) ensures every pinned symbol present in
+// allSymbols is included at the front of the detail launch list so 5m/15m
+// klines keep flowing for active pending conditional entries regardless of
+// TopNForDetail ranking or deadline truncation. When pinned is empty, selected
+// is returned unchanged.
+func mergePinnedDetailSymbols(selected, allSymbols, pinned []string) []string {
+	if len(pinned) == 0 {
+		return selected
+	}
+	canonical := make(map[string]string, len(allSymbols))
+	for _, s := range allSymbols {
+		canonical[strings.ToUpper(strings.TrimSpace(s))] = s
+	}
+	out := make([]string, 0, len(selected)+len(pinned))
+	seen := make(map[string]bool, len(selected)+len(pinned))
+	for _, p := range pinned {
+		key := strings.ToUpper(strings.TrimSpace(p))
+		sym, ok := canonical[key]
+		if !ok || seen[sym] {
+			continue
+		}
+		seen[sym] = true
+		out = append(out, sym)
+	}
+	if len(out) == 0 {
+		return selected
+	}
+	for _, s := range selected {
+		if seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
 }
 
 func priceChange24h(t *ticker24hrRaw) float64 {
