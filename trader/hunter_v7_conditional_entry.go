@@ -3,6 +3,7 @@ package trader
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -55,9 +56,10 @@ type hunterV7PendingEntry struct {
 	// U9 P0-2: provenance when registered via confirmation-only guard-veto reroute.
 	ReroutedFromGuard bool
 	ReroutedBlockCode string
-	// U11 P1-1: provenance & closed-bar pullback state for ladder rebound
-	// pullback conditional entries.
-	ConditionalSource string // e.g. store.LifecycleEntrySourceLadderReboundPullback
+	// U11 P1-1 / U12 P1-3: provenance & closed-bar pullback state for ladder
+	// rebound pullback and LLM-trigger conditional entries.
+	ConditionalSource string // e.g. store.LifecycleEntrySourceLadderReboundPullback or store.LifecycleEntrySourceLLMTriggerConditional
+	LLMTriggerCode    string // U12 P1-3: awaited confirmation/zone code from decision.Trigger.RequiredClose
 	TriggerMode       string // "" = 1m close-through; store.V7ConditionalModePullbackRejection = re-entry + closed-bar rejection
 	ReentryObserved   bool   // true once a post-registration closed bar re-entered [Lower, Upper]
 	Last5mBarClose    int64  // close time (ms) of the last 5m candle processed
@@ -163,10 +165,14 @@ func (at *AutoTrader) pendingConditionalEntries() []hunterV7PendingEntry {
 }
 
 type hunterV7ConditionalRegisterOptions struct {
-	ReroutedFromGuard    bool
-	ReroutedBlockCode    string
-	TriggerOverride      float64
-	InvalidationOverride float64
+	ReroutedFromGuard     bool
+	ReroutedBlockCode     string
+	LLMTriggerConditional bool
+	LLMTriggerCode        string
+	TriggerModeOverride   string
+	TriggerOverride       float64
+	InvalidationOverride  float64
+	ExpiresInBars         int
 }
 
 // hunterV7RerouteTriggerPrice resolves the trigger price for a P0-2 guard-veto
@@ -320,10 +326,10 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 	}
 	candidate := hunterV7CandidateForDecision(ctx, decision)
 	trigger := decision.HunterV7TriggerPrice
-	if opts.ReroutedFromGuard && opts.TriggerOverride > 0 {
+	if (opts.ReroutedFromGuard || opts.LLMTriggerConditional) && opts.TriggerOverride > 0 {
 		trigger = opts.TriggerOverride
 	}
-	if candidate == nil || (!opts.ReroutedFromGuard && !candidate.V7ConditionalEntry) || trigger <= 0 {
+	if candidate == nil || (!opts.ReroutedFromGuard && !opts.LLMTriggerConditional && !candidate.V7ConditionalEntry) || trigger <= 0 {
 		return fmt.Errorf("❌ [HUNTER V7 CONDITIONAL] %s %s blocked: no conditional candidate with a trigger price (conditional_contract_mismatch)",
 			decision.Symbol, decision.Action)
 	}
@@ -384,12 +390,12 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 	if err := at.enforceConditionalRegistrationMarginUsage(balance, at.pendingConditionalInitialMarginLocked(), storedDecision.PositionSizeUSD, storedDecision.Leverage); err != nil {
 		return err
 	}
-	isLadderPullback := !opts.ReroutedFromGuard &&
+	isLadderPullback := !opts.ReroutedFromGuard && !opts.LLMTriggerConditional &&
 		(candidate.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback ||
 			decision.HunterV7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback)
 
 	inval := decision.HunterV7InvalidationPrice
-	if opts.ReroutedFromGuard && opts.InvalidationOverride > 0 {
+	if (opts.ReroutedFromGuard || opts.LLMTriggerConditional) && opts.InvalidationOverride > 0 {
 		inval = opts.InvalidationOverride
 	} else if isLadderPullback {
 		geomInval := inval
@@ -408,10 +414,23 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 	if inval <= 0 {
 		inval = decision.StopLoss
 	}
-	if opts.ReroutedFromGuard || isLadderPullback || storedDecision.HunterV7InvalidationPrice <= 0 {
+	if opts.ReroutedFromGuard || opts.LLMTriggerConditional || isLadderPullback || storedDecision.HunterV7InvalidationPrice <= 0 {
 		storedDecision.HunterV7InvalidationPrice = inval
 	}
 	storedDecision.HunterV7IntentKey = at.openIntentKey(decision, side) + "|conditional"
+	maxPendingDur := time.Duration(at.conditionalEntryConfig().MaxPendingMinutes * float64(time.Minute))
+	if opts.LLMTriggerConditional && opts.ExpiresInBars > 0 {
+		// U12b F8c: reject absurd / int64-overflowing expires_in_bars fail-closed
+		// before multiplying by bar duration.
+		maxBarsBeforeOverflow := int(math.MaxInt64 / int64(llmTriggerBaseBarDuration))
+		if opts.ExpiresInBars > maxLLMTriggerExpiresInBars || opts.ExpiresInBars > maxBarsBeforeOverflow {
+			return fmt.Errorf("❌ [HUNTER V7 CONDITIONAL] %s %s blocked: trigger.expires_in_bars %d exceeds maximum allowed %d",
+				decision.Symbol, decision.Action, opts.ExpiresInBars, maxLLMTriggerExpiresInBars)
+		}
+		if barDur := time.Duration(opts.ExpiresInBars) * llmTriggerBaseBarDuration; barDur > 0 && barDur < maxPendingDur {
+			maxPendingDur = barDur
+		}
+	}
 	p := &hunterV7PendingEntry{
 		Decision:          storedDecision,
 		Candidate:         *candidate,
@@ -419,7 +438,7 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 		Trigger:           trigger,
 		Invalidation:      inval,
 		CreatedAt:         now,
-		ExpiresAt:         now.Add(time.Duration(at.conditionalEntryConfig().MaxPendingMinutes * float64(time.Minute))),
+		ExpiresAt:         now.Add(maxPendingDur),
 		ReroutedFromGuard: opts.ReroutedFromGuard,
 		ReroutedBlockCode: opts.ReroutedBlockCode,
 	}
@@ -427,6 +446,13 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 		p.ConditionalSource = store.LifecycleEntrySourceLadderReboundPullback
 		p.TriggerMode = store.V7ConditionalModePullbackRejection
 		p.ArmedAt = now
+	} else if opts.LLMTriggerConditional {
+		p.ConditionalSource = store.LifecycleEntrySourceLLMTriggerConditional
+		p.LLMTriggerCode = opts.LLMTriggerCode
+		p.TriggerMode = opts.TriggerModeOverride
+		if p.TriggerMode == store.V7ConditionalModePullbackRejection {
+			p.ArmedAt = now
+		}
 	}
 	at.persistPendingEntry(p) // AUD-C6
 	at.conditional.pending[key] = p
@@ -440,6 +466,9 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 		if isLadderPullback {
 			record.BlockedReasonCode = store.V7BlockedReasonLadderReboundConditional
 			record.ConditionalRerouteSource = store.LifecycleEntrySourceLadderReboundPullback
+		} else if opts.LLMTriggerConditional {
+			record.BlockedReasonCode = store.V7BlockedReasonLLMTriggerConditional
+			record.ConditionalRerouteSource = store.LifecycleEntrySourceLLMTriggerConditional
 		}
 	}
 	if opts.ReroutedFromGuard {
@@ -448,6 +477,9 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 	} else if isLadderPullback {
 		logger.Infof("  ⏳ [HUNTER V7 CONDITIONAL] %s %s pending (%s): enters after zone re-entry through %.8f + closed 5m/15m rejection, cancelled at %.8f, expires %s",
 			decision.Symbol, side, store.LifecycleEntrySourceLadderReboundPullback, trigger, inval, p.ExpiresAt.Format(time.RFC3339))
+	} else if opts.LLMTriggerConditional {
+		logger.Infof("  ⏳ [HUNTER V7 CONDITIONAL] %s %s pending (%s required_close=%s mode=%s): trigger %.8f, cancelled at %.8f, expires %s",
+			decision.Symbol, side, store.LifecycleEntrySourceLLMTriggerConditional, opts.LLMTriggerCode, p.TriggerMode, trigger, inval, p.ExpiresAt.Format(time.RFC3339))
 	} else {
 		logger.Infof("  ⏳ [HUNTER V7 CONDITIONAL] %s %s pending: enters on a 1m close through %.8f, cancelled at %.8f, expires %s",
 			decision.Symbol, side, trigger, inval, p.ExpiresAt.Format(time.RFC3339))
@@ -757,14 +789,26 @@ func (at *AutoTrader) executeHunterV7PendingEntry(p *hunterV7PendingEntry) {
 			return at.executeOpenShortWithRecord(ctx, decision, record)
 		}
 	}
-	// AUD-C6 / U10b Fix 3: the execution guard (tier, tags, freshness,
-	// confirmations, effective entry zone) runs again at fire time against the
-	// fire-time symbol price (not the stale t0 decision.Price).
-	err := at.validateHunterV7ExecutionGuardAtFirePrice(ctx, &d, firePrice)
-	if err == nil {
-		err = exec(ctx, &d, p.Side, &rec)
+	// AUD-C6 / U10b Fix 3 / U12b F7: the execution guard (tier, tags,
+	// freshness, confirmations, entry zone — including original [Lower, Upper]
+	// for U11 and U12 pullback entries via validateHunterV7EntryZone) runs
+	// again at fire time against firePrice, and refreshHunterV7OpenPreflight
+	// re-checks validateHunterV7EntryZone on the live orderbook finalPrice.
+	// Fail closed if a U12 pullback entry fires with no live firePrice (== 0)
+	// so post-sizing checks cannot fall back to a stale t0 reference price.
+	var err error
+	if p.TriggerMode == store.V7ConditionalModePullbackRejection &&
+		p.ConditionalSource == store.LifecycleEntrySourceLLMTriggerConditional &&
+		!(firePrice > 0) {
+		err = fmt.Errorf("execution guard at fire time: ❌ [HUNTER V7 GUARD] %s %s blocked: missing live fire price for pullback original entry zone check [%.8f, %.8f] (live_price_in_entry_zone)",
+			fireCand.V7SetupType, d.Symbol, fireCand.V7EntryZone.Lower, fireCand.V7EntryZone.Upper)
 	} else {
-		err = fmt.Errorf("execution guard at fire time: %w", err)
+		err = at.validateHunterV7ExecutionGuardAtFirePrice(ctx, &d, firePrice)
+		if err == nil {
+			err = exec(ctx, &d, p.Side, &rec)
+		} else {
+			err = fmt.Errorf("execution guard at fire time: %w", err)
+		}
 	}
 	line := fmt.Sprintf("⚡ %s %s conditional entry fired on a 1m close through %.8f", d.Symbol, d.Action, p.Trigger)
 	firedNote := fmt.Sprintf("fired on a 1m close through %.8f", p.Trigger)

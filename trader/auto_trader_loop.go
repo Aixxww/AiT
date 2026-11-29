@@ -379,6 +379,22 @@ func (at *AutoTrader) runCycle() error {
 // entry (P0-2), and otherwise executes or records the decision unchanged.
 // Returns true iff the decision succeeded (market/conditional open or wait/close).
 func (at *AutoTrader) runGuardedDecision(ctx *kernel.Context, d *kernel.Decision, actionRecord *store.DecisionAction, record *store.DecisionRecord, now time.Time) bool {
+	// U12 / P1-3 + U12b F6: an open decision on a non-stamped Hunter v7
+	// candidate that carries a trigger object is evaluated exclusively on the
+	// conditional registration path (never ignored into a market open). Open
+	// without a trigger and #162/U11 stamped candidates (including unhydrated
+	// decisions targeting a stamped candidate.V7ConditionalEntry == true) flow
+	// through unchanged below so U11's F1 signal_contract_mismatch guard runs.
+	if at.isHunterV7Strategy() &&
+		d.ValidatorRejection == "" &&
+		!d.HunterV7ConditionalEntry &&
+		(d.Action == "open_long" || d.Action == "open_short") &&
+		d.Trigger != nil {
+		cand := hunterV7CandidateForDecision(ctx, d)
+		if cand == nil || !cand.V7ConditionalEntry {
+			return at.handleHunterV7LLMTriggerDecision(ctx, d, actionRecord, record, now)
+		}
+	}
 	guardOutcome := at.evaluateHunterV7ExecutionGuard(ctx, d)
 	if guardOutcome.Err != nil {
 		if d.ValidatorRejection == "" &&

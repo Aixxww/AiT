@@ -65,6 +65,17 @@ const (
 	// that fires only when BOTH zone re-entry and a closed-bar rejection
 	// confirmation occur on 5m/15m closed bars (U11 / P1-1).
 	V7ConditionalModePullbackRejection = "pullback_zone_reentry_rejection"
+
+	// U12 / P1-3: shadow accounting markers for LLM-chosen conditional entries
+	// (open_* carrying a valid trigger object on a non-stamped candidate when
+	// the sole blocker is unconfirmed closed bar or temporary out-of-zone).
+	// Distinct from #162 stamps (""), U9 P0-2 reroutes ("rerouted_conditional_entry"),
+	// and U11 ladder rebound pullbacks ("ladder_rebound_pullback").
+	V7BlockedReasonLLMTriggerConditional         = "llm_trigger_conditional"
+	V7BlockedReasonLLMTriggerConditionalDisabled = "llm_trigger_conditional_disabled"
+	V7BlockedReasonLLMTriggerInvalid             = "llm_trigger_invalid"
+	V7BlockedReasonLLMTriggerConditionalFailed   = "llm_trigger_conditional_failed"
+	LifecycleEntrySourceLLMTriggerConditional    = "llm_trigger_conditional"
 )
 
 // EffectiveV7ConditionalEntry returns the config with defaults filled in
