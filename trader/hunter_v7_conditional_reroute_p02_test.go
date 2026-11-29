@@ -170,6 +170,17 @@ func p02BuildCase(s p02LiveShape) (*kernel.Context, *kernel.Decision) {
 	// Closed 5m/15m bars above EntryZone.Lower -> 5m_or_15m_close_below_trigger fails.
 	tf5 := local.V7ExecutionTimeframeSummary{Timeframe: "5m", LastClose: s.decisionPx, LastCloseTimeUnix: 1764289200}
 	tf15 := local.V7ExecutionTimeframeSummary{Timeframe: "15m", LastClose: s.decisionPx, LastCloseTimeUnix: 1764289200}
+	// Populate realistic recovered 15m ATR in ExecutionContext (matching production
+	// buildV7ExecutionContext and u4AssembleCandidate) so U10/U10c fire-time band
+	// checks evaluate against the candidate's real breakout tolerance band.
+	if s.zone.Upper > s.zone.Lower && s.decisionPx > 0 {
+		divisor := 0.495
+		if s.setupType == local.V7SetupBreakdownShort {
+			divisor = 0.5075
+		}
+		tf15.HasATR = true
+		tf15.ATRPct = ((s.zone.Upper - s.zone.Lower) / divisor) / s.decisionPx * 100.0
+	}
 	cand := kernel.CandidateCoin{
 		Symbol:             s.symbol,
 		Direction:          "SHORT",
@@ -196,6 +207,12 @@ func p02BuildCase(s p02LiveShape) (*kernel.Context, *kernel.Decision) {
 			TakerBuy15m: 0.35,
 			OIChange1h:  -0.5,
 			OIChange4h:  -1.0,
+		},
+		V7ExecutionContext: &local.V7ExecutionContext{
+			Timeframes: map[string]local.V7ExecutionTimeframeSummary{
+				"5m":  tf5,
+				"15m": tf15,
+			},
 		},
 		V7ConfirmTimeframes: map[string]local.V7ExecutionTimeframeSummary{
 			"5m":  tf5,

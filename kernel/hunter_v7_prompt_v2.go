@@ -119,6 +119,7 @@ type hunterV7V2Signal struct {
 	EntryZoneLowerPrice     float64  `json:"entry_zone_lower_price"`
 	EntryZoneUpperPrice     float64  `json:"entry_zone_upper_price"`
 	ZonePositionPct         *float64 `json:"zone_position_pct,omitempty"`
+	PriceOutsideEntryZone   bool     `json:"price_outside_entry_zone,omitempty"`
 	TriggerPrice            float64  `json:"trigger_price,omitempty"`
 	InvalidationPrice       float64  `json:"invalidation_price"`
 	InvalidationDistancePct *float64 `json:"invalidation_distance_pct,omitempty"`
@@ -277,6 +278,24 @@ func (e *StrategyEngine) buildHunterV7V2Payload(item hunterV7PromptCandidate, pr
 		m.FundingRatePerSettlementFrac = hunterV7V2Ptr(funding)
 	}
 
+	priceOutside := HunterV7CandidatePriceOutsideEntryZone(coin, price)
+	llmRole := e.hunterV7PromptConfig().LLMRole(coin.V7SignalClass, coin.V7ConditionalEntry)
+	triggerPrice := coin.V7TriggerPrice
+	if triggerPrice <= 0 {
+		// U10b Fix 2: do NOT populate signal.trigger_price from the derived
+		// fallback on role_full in-zone or EXECUTABLE-tier candidates where
+		// Doctrine S3 instructs entering at signal.trigger_price. Populate the
+		// derived fallback only when a trigger is semantically awaited
+		// (conditional / decide_before_trigger, or non-EXECUTABLE awaiting
+		// re-entry / trigger confirmation).
+		awaitingTrigger := coin.V7ConditionalEntry ||
+			llmRole == store.V7LLMRoleDecideBeforeTrigger ||
+			(item.Tier != "EXECUTABLE" && (priceOutside || item.Tier == "WATCH"))
+		if awaitingTrigger {
+			triggerPrice = HunterV7DisplayTriggerPrice(coin)
+		}
+	}
+
 	s := hunterV7V2Signal{
 		SignalID:              coin.V7SignalID,
 		Symbol:                coin.Symbol,
@@ -288,7 +307,8 @@ func (e *StrategyEngine) buildHunterV7V2Payload(item hunterV7PromptCandidate, pr
 		EntryZoneLowerPrice:   coin.V7EntryZone.Lower,
 		EntryZoneUpperPrice:   coin.V7EntryZone.Upper,
 		ZonePositionPct:       hunterV7V2ZonePositionPct(coin.V7EntryZone, price),
-		TriggerPrice:          coin.V7TriggerPrice,
+		PriceOutsideEntryZone: priceOutside,
+		TriggerPrice:          triggerPrice,
 		InvalidationPrice:     coin.V7Invalidation.Price,
 		TP1Price:              coin.V7TP1Price,
 		TP2Price:              coin.V7TP2Price,

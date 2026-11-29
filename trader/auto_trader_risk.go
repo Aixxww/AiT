@@ -1689,6 +1689,27 @@ func (at *AutoTrader) validateHunterV7LiveOpenGuard(ctx *kernel.Context, decisio
 	if err := validateHunterV7DecisionReasoningDirection(decision); err != nil {
 		return err
 	}
+	// U10b Fix 3 / U10c Fix A: re-check the effective entry zone against the
+	// live execution price (orderbook finalPrice) so execution drift cannot
+	// stack beyond the tolerance band. Runs after validateOpenDecision so
+	// existing drift-cap error precedence is preserved.
+	if err := validateHunterV7EntryZone(candidate, decision, livePrice); err != nil {
+		return err
+	}
+	// For non-conditional opens whose RequiredConfirms omit live_price_in_entry_zone
+	// (e.g. V7EntryFastConfirm setups: breakdown_momentum_short, long_squeeze_short,
+	// mms_squeeze_engine_long), validateHunterV7EntryZone is a no-op; enforce the
+	// setup guard's MinZonePosShort / MaxZonePosLong when livePrice exits the raw
+	// entry zone and is outside the breakout band.
+	if !candidate.V7ConditionalEntry && livePrice > 0 && !kernel.HunterV7CandidateInBreakoutBand(*candidate, livePrice) {
+		if rawPos, ok := local.V7ZonePositionPct(candidate.V7EntryZone, livePrice); ok && (rawPos < 0 || rawPos > 100) {
+			if guard := at.setupGuardForSetup(candidate.V7SetupType); guard != nil {
+				if err := at.validateHunterV7SetupZonePosGuard(candidate, decision, guard, livePrice); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	if err := validateHunterV7WhaleFlowGuard(candidate, decision, livePrice); err != nil {
 		return err
 	}
@@ -1761,7 +1782,19 @@ func (at *AutoTrader) validateHunterV7ExecutionGuard(ctx *kernel.Context, decisi
 	return at.evaluateHunterV7ExecutionGuard(ctx, decision).Err
 }
 
+// validateHunterV7ExecutionGuardAtFirePrice runs the execution guard on the U9
+// conditional-fire path using the fire-time symbol price (when > 0) for live
+// entry-zone and confirmation checks rather than the stale t0 decision.Price
+// (U10b Fix 3).
+func (at *AutoTrader) validateHunterV7ExecutionGuardAtFirePrice(ctx *kernel.Context, decision *kernel.Decision, firePrice float64) error {
+	return at.evaluateHunterV7ExecutionGuardAtPrice(ctx, decision, firePrice).Err
+}
+
 func (at *AutoTrader) evaluateHunterV7ExecutionGuard(ctx *kernel.Context, decision *kernel.Decision) hunterV7GuardOutcome {
+	return at.evaluateHunterV7ExecutionGuardAtPrice(ctx, decision, 0)
+}
+
+func (at *AutoTrader) evaluateHunterV7ExecutionGuardAtPrice(ctx *kernel.Context, decision *kernel.Decision, firePrice float64) hunterV7GuardOutcome {
 	if ctx == nil || decision == nil || !at.isHunterV7Strategy() {
 		return hunterV7GuardOutcome{}
 	}
@@ -1837,6 +1870,9 @@ func (at *AutoTrader) evaluateHunterV7ExecutionGuard(ctx *kernel.Context, decisi
 			side = "short"
 		}
 		price := hunterV7DecisionReferencePrice(ctx, candidate, decision)
+		if firePrice > 0 {
+			price = firePrice
+		}
 		evidence, err := at.collectHunterV7RefreshEvidence(ctx, decision, side, price, decision.Price)
 		if err != nil {
 			return hunterV7GuardOutcome{Err: err, Candidate: candidate}
@@ -1851,7 +1887,11 @@ func (at *AutoTrader) evaluateHunterV7ExecutionGuard(ctx *kernel.Context, decisi
 	if err := at.validateHunterV7SnapshotBudget(candidate, decision); err != nil {
 		return hunterV7GuardOutcome{Err: err, Candidate: candidate}
 	}
-	if confirmErr := validateHunterV7RequiredConfirmations(candidate, decision); confirmErr != nil {
+	refPrice := hunterV7DecisionReferencePrice(ctx, candidate, decision)
+	if firePrice > 0 {
+		refPrice = firePrice
+	}
+	if confirmErr := validateHunterV7RequiredConfirmationsAtPrice(candidate, decision, refPrice); confirmErr != nil {
 		// U9 P0-2: determine whether this rejection is a SOLE closed-bar
 		// trigger confirmation failure with zero coexisting guard blockers.
 		// Post-confirmation checks are evaluated purely (no sizing mutation).
@@ -1860,7 +1900,7 @@ func (at *AutoTrader) evaluateHunterV7ExecutionGuard(ctx *kernel.Context, decisi
 			side = "short"
 		}
 		if code, ok := hunterV7SoleClosedBarTriggerBlocker(candidate, side); ok &&
-			at.validateHunterV7PostConfirmGuardChecks(ctx, candidate, decision) == nil {
+			at.validateHunterV7PostConfirmGuardChecksAtPrice(ctx, candidate, decision, firePrice) == nil {
 			return hunterV7GuardOutcome{
 				Err:                      confirmErr,
 				Candidate:                candidate,
@@ -1876,7 +1916,7 @@ func (at *AutoTrader) evaluateHunterV7ExecutionGuard(ctx *kernel.Context, decisi
 	// Stage C (explicit position mutation).
 	at.capHunterV7LowLiquidityPosition(decision, candidate)
 
-	if err := at.validateHunterV7PostSizingGuardChecks(ctx, candidate, decision); err != nil {
+	if err := at.validateHunterV7PostSizingGuardChecksAtPrice(ctx, candidate, decision, firePrice); err != nil {
 		return hunterV7GuardOutcome{Err: err, Candidate: candidate}
 	}
 
@@ -1884,18 +1924,33 @@ func (at *AutoTrader) evaluateHunterV7ExecutionGuard(ctx *kernel.Context, decisi
 }
 
 func (at *AutoTrader) validateHunterV7PostConfirmGuardChecks(ctx *kernel.Context, candidate *kernel.CandidateCoin, decision *kernel.Decision) error {
+	return at.validateHunterV7PostConfirmGuardChecksAtPrice(ctx, candidate, decision, 0)
+}
+
+func (at *AutoTrader) validateHunterV7PostConfirmGuardChecksAtPrice(ctx *kernel.Context, candidate *kernel.CandidateCoin, decision *kernel.Decision, firePrice float64) error {
 	if err := validateHunterV7RiskTagCombosOnly(candidate, decision); err != nil {
 		return err
 	}
-	return at.validateHunterV7PostSizingGuardChecks(ctx, candidate, decision)
+	return at.validateHunterV7PostSizingGuardChecksAtPrice(ctx, candidate, decision, firePrice)
 }
 
 func (at *AutoTrader) validateHunterV7PostSizingGuardChecks(ctx *kernel.Context, candidate *kernel.CandidateCoin, decision *kernel.Decision) error {
+	return at.validateHunterV7PostSizingGuardChecksAtPrice(ctx, candidate, decision, 0)
+}
+
+func (at *AutoTrader) validateHunterV7PostSizingGuardChecksAtPrice(ctx *kernel.Context, candidate *kernel.CandidateCoin, decision *kernel.Decision, firePrice float64) error {
 	// Look up per-setup guard thresholds from strategy config
 	guard := at.setupGuardForSetup(candidate.V7SetupType)
 	price := hunterV7DecisionReferencePrice(ctx, candidate, decision)
-	if price > 0 {
-		if err := validateHunterV7WhaleFlowGuard(candidate, decision, price); err != nil {
+	zonePrice := price
+	if firePrice > 0 {
+		zonePrice = firePrice
+	}
+	if zonePrice > 0 {
+		if err := validateHunterV7EntryZone(candidate, decision, zonePrice); err != nil {
+			return err
+		}
+		if err := validateHunterV7WhaleFlowGuard(candidate, decision, zonePrice); err != nil {
 			return err
 		}
 	}
@@ -1917,7 +1972,23 @@ func (at *AutoTrader) validateHunterV7PostSizingGuardChecks(ctx *kernel.Context,
 		}
 	}
 
-	// Zone position checks
+	// Zone position checks (U10b Fix 1 / U10c Fix A: MinZonePosShort / MaxZonePosLong
+	// are pullback-retest rules and do not veto confirmed within-band breakout
+	// continuation entries; otherwise always evaluate at zonePrice — firePrice when
+	// firing, decision reference price otherwise — with no fallback to stale t0 price).
+	if !kernel.HunterV7CandidateInBreakoutBand(*candidate, zonePrice) {
+		if err := at.validateHunterV7SetupZonePosGuard(candidate, decision, guard, zonePrice); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (at *AutoTrader) validateHunterV7SetupZonePosGuard(candidate *kernel.CandidateCoin, decision *kernel.Decision, guard *setupGuardDefaults, price float64) error {
+	if candidate == nil || decision == nil || guard == nil {
+		return nil
+	}
 	if pos, ok := hunterV7EntryZonePositionPct(candidate, price); ok {
 		if decision.Action == "open_short" && guard.MinZonePosShort > 0 && int(pos) < guard.MinZonePosShort {
 			return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s SHORT blocked: price not near entry-zone upper/retest area (zone_pos %.1f%%, min %d%%)",
@@ -1928,7 +1999,6 @@ func (at *AutoTrader) validateHunterV7PostSizingGuardChecks(ctx *kernel.Context,
 				candidate.V7SetupType, decision.Symbol, pos, guard.MaxZonePosLong)
 		}
 	}
-
 	return nil
 }
 
@@ -2028,6 +2098,14 @@ func hunterV7OpenNeedsGuardRefresh(candidate *kernel.CandidateCoin) bool {
 }
 
 func validateHunterV7RequiredConfirmations(candidate *kernel.CandidateCoin, decision *kernel.Decision) error {
+	price := 0.0
+	if decision != nil {
+		price = decision.Price
+	}
+	return validateHunterV7RequiredConfirmationsAtPrice(candidate, decision, price)
+}
+
+func validateHunterV7RequiredConfirmationsAtPrice(candidate *kernel.CandidateCoin, decision *kernel.Decision, price float64) error {
 	// #133: only machine-verified codes are enforced; an LLM checklist code
 	// (or one never registered) can never block an open on its own.
 	if candidate == nil || decision == nil || len(local.V7MachineConfirms(candidate.V7RequiredConfirms)) == 0 {
@@ -2053,7 +2131,7 @@ func validateHunterV7RequiredConfirmations(candidate *kernel.CandidateCoin, deci
 	}
 	for _, check := range summary.MissingReview {
 		if _, ok := required[check.Code]; ok {
-			if hunterV7ReviewableConfirmationSatisfiedByRefresh(candidate, check.Code) {
+			if hunterV7ReviewableConfirmationSatisfiedByRefreshAtPrice(candidate, check.Code, price) {
 				continue
 			}
 			return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: required confirmation %s failed (confirmation_missing)",
@@ -2065,7 +2143,7 @@ func validateHunterV7RequiredConfirmations(candidate *kernel.CandidateCoin, deci
 			continue
 		}
 		if _, ok := required[check.Code]; ok {
-			if hunterV7ReviewableConfirmationSatisfiedByRefresh(candidate, check.Code) {
+			if hunterV7ReviewableConfirmationSatisfiedByRefreshAtPrice(candidate, check.Code, price) {
 				continue
 			}
 			return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: required confirmation %s is context-only/unverified (confirmation_missing)",
@@ -2124,6 +2202,10 @@ func hunterV7HasOnlyLiveReviewableConfirmationGaps(candidate *kernel.CandidateCo
 }
 
 func hunterV7ReviewableConfirmationSatisfiedByRefresh(candidate *kernel.CandidateCoin, code string) bool {
+	return hunterV7ReviewableConfirmationSatisfiedByRefreshAtPrice(candidate, code, 0)
+}
+
+func hunterV7ReviewableConfirmationSatisfiedByRefreshAtPrice(candidate *kernel.CandidateCoin, code string, price float64) bool {
 	if candidate == nil || !strings.EqualFold(candidate.V7ExecutionTier, "REVIEWABLE") {
 		return false
 	}
@@ -2139,10 +2221,32 @@ func hunterV7ReviewableConfirmationSatisfiedByRefresh(candidate *kernel.Candidat
 	// An unknown verdict (missing inputs / missing closed bars) must never
 	// waive a confirmation.
 	if local.V7ConfirmLiveVerifiable(code) {
-		passed, known := kernel.HunterV7VerifyConfirmation(*candidate, nil, 0, code)
+		passed, known := kernel.HunterV7VerifyConfirmation(*candidate, nil, price, code)
 		return known && passed
 	}
 	return true
+}
+
+// validateHunterV7EntryZone enforces entry-zone membership at decision time
+// for live-price (non-conditional) opens that require live_price_in_entry_zone,
+// calling the single shared tolerance-band helper
+// kernel.HunterV7CandidateInsideEntryZone -> local.V7PriceInsideEntryZone
+// (U10 / P1-2).
+func validateHunterV7EntryZone(candidate *kernel.CandidateCoin, decision *kernel.Decision, price float64) error {
+	if candidate == nil || decision == nil || candidate.V7ConditionalEntry {
+		return nil
+	}
+	if !containsStringValue(candidate.V7RequiredConfirms, "live_price_in_entry_zone") {
+		return nil
+	}
+	if price <= 0 || candidate.V7EntryZone.Lower <= 0 || candidate.V7EntryZone.Upper <= 0 {
+		return nil
+	}
+	if !kernel.HunterV7CandidateInsideEntryZone(*candidate, price) {
+		return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: live price %.8f is outside entry zone [%.8f, %.8f] (live_price_in_entry_zone)",
+			candidate.V7SetupType, decision.Symbol, price, candidate.V7EntryZone.Lower, candidate.V7EntryZone.Upper)
+	}
+	return nil
 }
 
 func hunterV7ConfirmationCanBeSatisfiedByRefresh(code string) bool {

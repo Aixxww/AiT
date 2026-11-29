@@ -1021,6 +1021,8 @@ func hunterV7CandidateWithLiveMarketPrice(coin CandidateCoin, data *market.Data)
 	}
 	priceCtx.Last = data.CurrentPrice
 	coin.V7PriceContext = &priceCtx
+	// U10 / P1-2: keep assembly-layer out-of-zone marker synced with live price.
+	coin.V7PriceOutsideEntryZone = HunterV7CandidatePriceOutsideEntryZone(coin, data.CurrentPrice)
 	// #130 / Audit R2 H7: the assembly-time entry-zone edge
 	// (V7RRReferencePrice) is the RR reference only while a Task-2 entry
 	// waits for its trigger. A conditional entry gates on its trigger price,
@@ -1133,10 +1135,19 @@ func hunterV7PromptExecutionReadiness(coin CandidateCoin, data *market.Data, tie
 	}
 	// #134: entry_zone_position is emitted clamped (canonical measure); the
 	// raw value only drives the outside-zone window-health falloff.
+	// U10b Fix 5: when price is inside the continuation breakout tolerance
+	// band (outside raw zone, inside effective zone), keep deviation at 0 and
+	// avoid penalizing window health as outside-zone so execution_readiness is
+	// coherent with inside_entry_zone=true.
 	if rawPos, ok := local.V7ZonePositionPct(coin.V7EntryZone, price); ok {
 		readiness.EntryZonePos, _ = local.V7ZonePositionPctClamped(coin.V7EntryZone, price)
-		readiness.PriceDeviation = hunterV7EntryZoneDeviationPct(price, coin.V7EntryZone)
-		readiness.WindowHealth = hunterV7PromptWindowHealth(coin, rawPos)
+		if HunterV7CandidateInBreakoutBand(coin, price) {
+			readiness.PriceDeviation = 0
+			readiness.WindowHealth = hunterV7PromptWindowHealth(coin, readiness.EntryZonePos)
+		} else {
+			readiness.PriceDeviation = hunterV7EntryZoneDeviationPct(price, coin.V7EntryZone)
+			readiness.WindowHealth = hunterV7PromptWindowHealth(coin, rawPos)
+		}
 	}
 
 	missing := hunterV7CompactMissingFieldGroups(data, &coin)
@@ -1377,16 +1388,23 @@ func buildHunterV7SuggestedTrigger(coin CandidateCoin) *DecisionTrigger {
 
 	switch coin.V7EntrySignal {
 	case "entry_trigger_near":
+		trig := HunterV7DisplayTriggerPrice(coin)
 		if strings.EqualFold(coin.Direction, "SHORT") {
+			if trig <= 0 {
+				trig = lower
+			}
 			return &DecisionTrigger{
-				TriggerPrice:      lower,
+				TriggerPrice:      trig,
 				RequiredClose:     "5m_or_15m_close_below_trigger",
 				ExpiresInBars:     2,
 				ActionIfTriggered: "review_for_open_with_rr_flow_and_backend_guard",
 			}
 		}
+		if trig <= 0 {
+			trig = upper
+		}
 		return &DecisionTrigger{
-			TriggerPrice:      upper,
+			TriggerPrice:      trig,
 			RequiredClose:     "5m_or_15m_close_through_breakout_level",
 			ExpiresInBars:     2,
 			ActionIfTriggered: "review_for_open_with_rr_flow_and_backend_guard",
@@ -1413,16 +1431,18 @@ func buildHunterV7SuggestedTrigger(coin CandidateCoin) *DecisionTrigger {
 }
 
 type hunterV7ExecutionGeometry struct {
-	CurrentPrice         float64 `json:"current_price,omitempty"`
-	EntryZoneLower       float64 `json:"entry_zone_lower,omitempty"`
-	EntryZoneUpper       float64 `json:"entry_zone_upper,omitempty"`
-	EntryZonePositionPct float64 `json:"entry_zone_position_pct,omitempty"`
-	DistanceToEntryPct   float64 `json:"distance_to_entry_pct,omitempty"`
-	InsideEntryZone      bool    `json:"inside_entry_zone"`
-	StopDistancePct      float64 `json:"stop_distance_pct,omitempty"`
-	NearestTargetPrice   float64 `json:"nearest_target_price,omitempty"`
-	NearestTargetRRPct   float64 `json:"nearest_target_rr,omitempty"`
-	RemoteTargetOnly     bool    `json:"remote_target_only,omitempty"`
+	CurrentPrice          float64 `json:"current_price,omitempty"`
+	EntryZoneLower        float64 `json:"entry_zone_lower,omitempty"`
+	EntryZoneUpper        float64 `json:"entry_zone_upper,omitempty"`
+	EntryZonePositionPct  float64 `json:"entry_zone_position_pct,omitempty"`
+	DistanceToEntryPct    float64 `json:"distance_to_entry_pct,omitempty"`
+	InsideEntryZone       bool    `json:"inside_entry_zone"`
+	PriceOutsideEntryZone bool    `json:"price_outside_entry_zone,omitempty"`
+	TriggerPrice          float64 `json:"trigger_price,omitempty"`
+	StopDistancePct       float64 `json:"stop_distance_pct,omitempty"`
+	NearestTargetPrice    float64 `json:"nearest_target_price,omitempty"`
+	NearestTargetRRPct    float64 `json:"nearest_target_rr,omitempty"`
+	RemoteTargetOnly      bool    `json:"remote_target_only,omitempty"`
 }
 
 func buildHunterV7ExecutionGeometry(coin CandidateCoin) *hunterV7ExecutionGeometry {
@@ -1437,11 +1457,14 @@ func buildHunterV7ExecutionGeometry(coin CandidateCoin) *hunterV7ExecutionGeomet
 	if lower > upper {
 		lower, upper = upper, lower
 	}
+	inside := HunterV7CandidateInsideEntryZone(coin, price)
 	geo := &hunterV7ExecutionGeometry{
-		CurrentPrice:    price,
-		EntryZoneLower:  lower,
-		EntryZoneUpper:  upper,
-		InsideEntryZone: price >= lower && price <= upper,
+		CurrentPrice:          price,
+		EntryZoneLower:        lower,
+		EntryZoneUpper:        upper,
+		InsideEntryZone:       inside,
+		PriceOutsideEntryZone: !inside,
+		TriggerPrice:          HunterV7DisplayTriggerPrice(coin),
 	}
 	if pos, ok := local.V7ZonePositionPctClamped(coin.V7EntryZone, price); ok {
 		geo.EntryZonePositionPct = pos
@@ -1897,12 +1920,19 @@ func (e *StrategyEngine) formatHunterV7ExecutionCompact(data *market.Data, coin 
 	if rawPos, ok := local.V7ZonePositionPct(p.EntryZone, price); ok {
 		// #134: entry_zone_pos is the clamped canonical measure; the raw value
 		// only classifies below_zone / above_zone.
+		// U10b Fix 5: when price is inside the continuation breakout tolerance
+		// band (outside raw zone, inside effective zone), emit a coherent
+		// zone_location ("in_breakout_band") rather than below_zone/above_zone.
 		pos, _ := local.V7ZonePositionPctClamped(p.EntryZone, price)
+		loc := entryZoneLocation(rawPos)
+		if HunterV7CandidateInBreakoutBand(*coin, price) {
+			loc = "in_breakout_band"
+		}
 		parts = append(parts,
 			fmt.Sprintf("entry_zone_pos=%.1f%%", pos),
 			fmt.Sprintf("dist_zone_upper=%+.2f%%", pctMove(price, p.EntryZone.Upper)),
 			fmt.Sprintf("dist_zone_lower=%+.2f%%", pctMove(price, p.EntryZone.Lower)),
-			fmt.Sprintf("zone_location=%s", entryZoneLocation(rawPos)),
+			fmt.Sprintf("zone_location=%s", loc),
 		)
 	}
 	if p.Invalidation.Price > 0 {

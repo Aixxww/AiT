@@ -257,6 +257,18 @@ func u4AssembleCandidate(t *testing.T, tc u4CaseFixture, geom HunterV7ExecutionG
 	if !ok5 || !ok15 {
 		t.Fatalf("%s: failed to build scoring timeframe facts", tc.name)
 	}
+	// Populate 15m ATR% in ExecutionContext just like production buildV7ExecutionContext
+	// (recovered from the recorded entry-zone width) so U10/U10b Fix 4 two-way
+	// live_price_in_entry_zone checks on C18/C31 evaluate against the candidate's
+	// real breakout-side tolerance band rather than failing closed on ATR=0.
+	if tc.zone.Upper > tc.zone.Lower && tc.pScan > 0 {
+		divisor := 0.495
+		if tc.setupType == local.V7SetupBreakdownShort {
+			divisor = 0.5075
+		}
+		tf15.HasATR = true
+		tf15.ATRPct = ((tc.zone.Upper - tc.zone.Lower) / divisor) / tc.pScan * 100.0
+	}
 	sig := &local.V7SignalOutput{
 		SignalID:         "sig_" + tc.symbol,
 		Symbol:           tc.symbol,
@@ -731,18 +743,23 @@ func TestU5bLiveApplyTwoWayAndPartialTimeframeInteractions(t *testing.T) {
 			ReferenceEdge:    (bless.zone.Lower + bless.zone.Upper) / 2,
 			ClosedOnly:       true,
 		}
-		coin.V7RequiredConfirms = []string{"directional_15m_close_short", "live_price_in_entry_zone"}
+		// U10b Fix 4 enabled two-way demotion for live_price_in_entry_zone;
+		// other non-bar codes (e.g. taker_buy_15m_lt_0_48) and absent-TF bar
+		// codes (directional_15m_close_short when only 5m is supplied) must
+		// still retain their scoring verdict and BarEvidence.
+		coin.V7RequiredConfirms = []string{"directional_15m_close_short", "taker_buy_15m_lt_0_48"}
+		coin.V7DerivativesCtx = &local.V7DerivativesContext{TakerBuy15m: 0.65} // > 0.48 -> non-bar code must NOT be demoted
 		coin.V7ConfirmSummary = &local.V7ConfirmationSummary{
 			PassedHard:   true,
 			PassedReview: true,
 			BarEvidence:  []local.V7ConfirmBarEvidence{scoring15Ev},
 		}
-		// Prompt data carries ONLY 5m (no 15m), and spot price moved outside EntryZone.
+		// Prompt data carries ONLY 5m (no 15m).
 		data := &market.Data{
 			Symbol:       bless.symbol,
-			CurrentPrice: bless.zone.Upper * 1.05, // outside zone -> non-bar code must NOT be demoted
+			CurrentPrice: bless.pLive,
 			TimeframeData: map[string]*market.TimeframeSeriesData{
-				"5m": u4SyntheticSeries("5m", 5*time.Minute, bless.promptTimeUTC, 25, bless.pScan, bless.zone.Upper*1.05),
+				"5m": u4SyntheticSeries("5m", 5*time.Minute, bless.promptTimeUTC, 25, bless.pScan, bless.pLive),
 			},
 		}
 		updated := hunterV7ApplyLiveConfirmationsAt(coin, data, bless.promptTimeUTC)

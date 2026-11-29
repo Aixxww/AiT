@@ -118,6 +118,7 @@ func (e *StrategyEngine) finalizeHunterV7Tiers(ctx *Context, positionSymbols map
 		c.V7Readiness = cloneHunterV7Readiness(it.Coin.V7Readiness)
 		c.V7ConfirmTimeframes = cloneV7TimeframeMap(it.Coin.V7ConfirmTimeframes)
 		c.V7RRReferencePrice = it.Coin.V7RRReferencePrice
+		c.V7PriceOutsideEntryZone = it.Coin.V7PriceOutsideEntryZone
 	}
 	ctx.CandidateCoins = coins
 	ctx.hunterV7Final = &hunterV7FinalTiers{items: items}

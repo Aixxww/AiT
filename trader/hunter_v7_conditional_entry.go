@@ -405,7 +405,8 @@ func (at *AutoTrader) executeHunterV7PendingEntry(p *hunterV7PendingEntry) {
 	if p.ReroutedFromGuard {
 		rec.ConditionalRerouteSource = p.ReroutedBlockCode
 	}
-	ctx := &kernel.Context{CandidateCoins: []kernel.CandidateCoin{at.fireTimeCandidate(p, time.Now())}}
+	fireCand, firePrice := at.fireTimeCandidateWithPrice(p, time.Now())
+	ctx := &kernel.Context{CandidateCoins: []kernel.CandidateCoin{fireCand}}
 	exec := at.conditional.execute
 	if exec == nil {
 		exec = func(ctx *kernel.Context, decision *kernel.Decision, side string, record *store.DecisionAction) error {
@@ -415,9 +416,10 @@ func (at *AutoTrader) executeHunterV7PendingEntry(p *hunterV7PendingEntry) {
 			return at.executeOpenShortWithRecord(ctx, decision, record)
 		}
 	}
-	// AUD-C6: the execution guard (tier, tags, freshness, confirmations)
-	// runs again at fire time on the latest snapshot.
-	err := at.validateHunterV7ExecutionGuard(ctx, &d)
+	// AUD-C6 / U10b Fix 3: the execution guard (tier, tags, freshness,
+	// confirmations, effective entry zone) runs again at fire time against the
+	// fire-time symbol price (not the stale t0 decision.Price).
+	err := at.validateHunterV7ExecutionGuardAtFirePrice(ctx, &d, firePrice)
 	if err == nil {
 		err = exec(ctx, &d, p.Side, &rec)
 	} else {
