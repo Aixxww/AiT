@@ -640,7 +640,7 @@ func normalizeHunterV7WaitReasons(decisions []Decision) {
 func demoteInvalidDecisions(decisions []Decision, accountEquity float64, btcEthLeverage, altcoinLeverage int, btcEthPosRatio, altcoinPosRatio float64, hunterScoreMap map[string]HunterScoreInfo, priceMap map[string]float64, rrFloor DecisionRRFloor, hunterV7Mode bool, minOpenConfidence int, tiers hunterV7TierCounts) int {
 	demoted := 0
 	for i := range decisions {
-		err := validateDecision(&decisions[i], accountEquity, btcEthLeverage, altcoinLeverage, btcEthPosRatio, altcoinPosRatio, hunterScoreMap, priceMap, rrFloor, minOpenConfidence)
+		err := validateDecisionForMode(&decisions[i], accountEquity, btcEthLeverage, altcoinLeverage, btcEthPosRatio, altcoinPosRatio, hunterScoreMap, priceMap, rrFloor, minOpenConfidence, hunterV7Mode)
 		if err == nil && hunterV7Mode {
 			err = validateHunterV7WaitReason(decisions[i], tiers)
 		}

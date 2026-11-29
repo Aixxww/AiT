@@ -30,6 +30,7 @@ type persistedPendingEntry struct {
 	ReroutedFromGuard bool
 	ReroutedBlockCode string
 	ConditionalSource string
+	LLMTriggerCode    string
 	TriggerMode       string
 	ReentryObserved   bool
 	LastBarClose      int64
@@ -44,7 +45,7 @@ func encodePendingEntry(p *hunterV7PendingEntry) (string, error) {
 		Decision: p.Decision, Candidate: p.Candidate, Side: p.Side, Trigger: p.Trigger,
 		Invalidation: p.Invalidation, CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt,
 		ReroutedFromGuard: p.ReroutedFromGuard, ReroutedBlockCode: p.ReroutedBlockCode,
-		ConditionalSource: p.ConditionalSource, TriggerMode: p.TriggerMode,
+		ConditionalSource: p.ConditionalSource, LLMTriggerCode: p.LLMTriggerCode, TriggerMode: p.TriggerMode,
 		ReentryObserved: p.ReentryObserved, LastBarClose: p.LastBarClose,
 		Last5mBarClose: p.Last5mBarClose, Last15mBarClose: p.Last15mBarClose,
 		ArmedAt: p.ArmedAt,
@@ -68,7 +69,7 @@ func decodePendingEntry(payload string) (*hunterV7PendingEntry, error) {
 		Decision: pe.Decision, Candidate: pe.Candidate, Side: pe.Side, Trigger: pe.Trigger,
 		Invalidation: pe.Invalidation, CreatedAt: pe.CreatedAt, ExpiresAt: pe.ExpiresAt,
 		ReroutedFromGuard: pe.ReroutedFromGuard, ReroutedBlockCode: pe.ReroutedBlockCode,
-		ConditionalSource: pe.ConditionalSource, TriggerMode: pe.TriggerMode,
+		ConditionalSource: pe.ConditionalSource, LLMTriggerCode: pe.LLMTriggerCode, TriggerMode: pe.TriggerMode,
 		ReentryObserved: pe.ReentryObserved, LastBarClose: pe.LastBarClose,
 		Last5mBarClose: pe.Last5mBarClose, Last15mBarClose: pe.Last15mBarClose,
 		ArmedAt: pe.ArmedAt,
@@ -97,6 +98,9 @@ func (at *AutoTrader) persistPendingEntry(p *hunterV7PendingEntry) {
 	if p.ReroutedFromGuard {
 		rec.EntrySource = store.LifecycleEntrySourceGuardConfirmReroute
 		rec.Note = fmt.Sprintf("%s: %s", store.LifecycleEntrySourceGuardConfirmReroute, p.ReroutedBlockCode)
+	} else if p.ConditionalSource == store.LifecycleEntrySourceLLMTriggerConditional {
+		rec.EntrySource = p.ConditionalSource
+		rec.Note = fmt.Sprintf("%s: %s", p.ConditionalSource, p.LLMTriggerCode)
 	} else if p.ConditionalSource != "" {
 		rec.EntrySource = p.ConditionalSource
 		rec.Note = fmt.Sprintf("%s: %s", p.ConditionalSource, local.V7ConfirmPullbackRejection)
@@ -164,50 +168,77 @@ func (at *AutoTrader) fireTimeCandidateWithPrice(p *hunterV7PendingEntry, now ti
 		}
 		c.V7ReasonCodes = filtered
 	}
-	// U9 P0-2: for a guard-veto rerouted pending entry, the firing closed 1m
-	// bar through p.Trigger satisfies ONLY the single closed-bar trigger
-	// confirmation that caused the reroute. Every other guard check
-	// (freshness, snapshot budget, risk tags, HTF, breaker, drift, RR) still
-	// runs in full at fire time.
-	if p.ReroutedFromGuard && p.ReroutedBlockCode != "" && c.V7ConfirmSummary != nil {
-		s := c.V7ConfirmSummary.Clone()
+	// U9 P0-2 / U12 P1-3: for a close-through conditional entry awaiting a
+	// single closed-bar trigger confirmation, the firing closed 1m bar through
+	// p.Trigger satisfies ONLY that single closed-bar trigger code. Every other
+	// guard check (freshness, snapshot budget, risk tags, HTF, breaker, drift,
+	// RR, entry zone) still runs in full at fire time.
+	settledCloseThroughCode := ""
+	if p.ReroutedFromGuard && p.ReroutedBlockCode != "" {
+		settledCloseThroughCode = p.ReroutedBlockCode
+	} else if p.ConditionalSource == store.LifecycleEntrySourceLLMTriggerConditional &&
+		p.TriggerMode == "" &&
+		local.V7ConfirmIsClosedBarTrigger(p.LLMTriggerCode) {
+		settledCloseThroughCode = p.LLMTriggerCode
+	}
+	if settledCloseThroughCode != "" && c.V7ConfirmSummary != nil {
 		barClose := p.FiredBarClose
 		if barClose <= 0 {
 			barClose = p.Trigger
 		}
-		var closeUnix int64
-		if p.FiredBarCloseTime > 0 {
-			closeUnix = p.FiredBarCloseTime / 1000
+		// U12b F1: settling a 5m_or_15m_close_* code requires verifying that
+		// the firing bar close actually crossed the predicate's directional
+		// zone edge (SHORT: barClose <= EntryZone.Lower; LONG: barClose >=
+		// EntryZone.Upper). An interior trigger_price must never fabricate
+		// closed-bar confirmation settlement.
+		rawLower, rawUpper := c.V7EntryZone.Lower, c.V7EntryZone.Upper
+		if rawLower > rawUpper {
+			rawLower, rawUpper = rawUpper, rawLower
 		}
-		ev := local.V7ConfirmBarEvidence{
-			Code:             p.ReroutedBlockCode,
-			Passed:           true,
-			Timeframe:        "1m",
-			DecidingTF:       "1m",
-			BarCloseTimeUnix: closeUnix,
-			BarClose:         barClose,
-			ReferenceEdge:    p.Trigger,
-			ClosedOnly:       true,
-		}
-		remaining := make([]local.V7ConfirmationCheck, 0, len(s.MissingReview))
-		for _, chk := range s.MissingReview {
-			if chk.Code != p.ReroutedBlockCode {
-				remaining = append(remaining, chk)
+		crossedEdge := false
+		if rawLower > 0 && rawUpper > 0 && barClose > 0 {
+			if p.Side == "short" {
+				crossedEdge = barClose <= rawLower
+			} else if p.Side == "long" {
+				crossedEdge = barClose >= rawUpper
 			}
 		}
-		s.MissingReview = remaining
-		for i := range s.ContextChecks {
-			if s.ContextChecks[i].Code == p.ReroutedBlockCode {
-				evCopy := ev
-				s.ContextChecks[i].Passed = true
-				s.ContextChecks[i].Actual = barClose
-				s.ContextChecks[i].Threshold = p.Trigger
-				s.ContextChecks[i].Evidence = &evCopy
+		if crossedEdge {
+			s := c.V7ConfirmSummary.Clone()
+			var closeUnix int64
+			if p.FiredBarCloseTime > 0 {
+				closeUnix = p.FiredBarCloseTime / 1000
 			}
+			ev := local.V7ConfirmBarEvidence{
+				Code:             settledCloseThroughCode,
+				Passed:           true,
+				Timeframe:        "1m",
+				DecidingTF:       "1m",
+				BarCloseTimeUnix: closeUnix,
+				BarClose:         barClose,
+				ReferenceEdge:    p.Trigger,
+				ClosedOnly:       true,
+			}
+			remaining := make([]local.V7ConfirmationCheck, 0, len(s.MissingReview))
+			for _, chk := range s.MissingReview {
+				if chk.Code != settledCloseThroughCode {
+					remaining = append(remaining, chk)
+				}
+			}
+			s.MissingReview = remaining
+			for i := range s.ContextChecks {
+				if s.ContextChecks[i].Code == settledCloseThroughCode {
+					evCopy := ev
+					s.ContextChecks[i].Passed = true
+					s.ContextChecks[i].Actual = barClose
+					s.ContextChecks[i].Threshold = p.Trigger
+					s.ContextChecks[i].Evidence = &evCopy
+				}
+			}
+			s.PassedReview = s.PassedHard && len(s.MissingHard) == 0 && len(s.MissingReview) == 0
+			s.UpsertBarEvidence(ev)
+			c.V7ConfirmSummary = s
 		}
-		s.PassedReview = s.PassedHard && len(s.MissingHard) == 0 && len(s.MissingReview) == 0
-		s.UpsertBarEvidence(ev)
-		c.V7ConfirmSummary = s
 	}
 	sym := at.latestSymbolSnapshot(p.Decision.Symbol)
 	firePrice := 0.0
@@ -238,6 +269,32 @@ func (at *AutoTrader) fireTimeCandidateWithPrice(p *hunterV7PendingEntry, now ti
 		}
 	}
 
+	// U12 P1-3: for a close-through LLM-trigger entry awaiting entry-zone
+	// entry (live_price_in_entry_zone), settle live_price_in_entry_zone ONLY
+	// if firePrice is genuinely inside the candidate's effective entry zone.
+	if p.ConditionalSource == store.LifecycleEntrySourceLLMTriggerConditional &&
+		p.TriggerMode == "" &&
+		p.LLMTriggerCode == "live_price_in_entry_zone" &&
+		c.V7ConfirmSummary != nil &&
+		kernel.HunterV7CandidateInsideEntryZone(c, firePrice) {
+		s := c.V7ConfirmSummary.Clone()
+		remaining := make([]local.V7ConfirmationCheck, 0, len(s.MissingReview))
+		for _, chk := range s.MissingReview {
+			if chk.Code != "live_price_in_entry_zone" {
+				remaining = append(remaining, chk)
+			}
+		}
+		s.MissingReview = remaining
+		for i := range s.ContextChecks {
+			if s.ContextChecks[i].Code == "live_price_in_entry_zone" {
+				s.ContextChecks[i].Passed = true
+				s.ContextChecks[i].Actual = firePrice
+			}
+		}
+		s.PassedReview = s.PassedHard && len(s.MissingHard) == 0 && len(s.MissingReview) == 0
+		c.V7ConfirmSummary = s
+	}
+
 	// U11 / P1-1: for a ladder rebound pullback conditional entry, firing on
 	// closed-bar zone re-entry + rejection settles the rebound_pending
 	// confirmation gap with the firing bar's evidence while forcing live
@@ -245,6 +302,13 @@ func (at *AutoTrader) fireTimeCandidateWithPrice(p *hunterV7PendingEntry, now ti
 	// against firePrice.
 	if p.TriggerMode == store.V7ConditionalModePullbackRejection {
 		c.V7ConditionalEntry = false
+		// U12b F7: propagate U12 pullback source onto the fire-time candidate
+		// so validateHunterV7EntryZone enforces the ORIGINAL [Lower, Upper]
+		// entry zone on BOTH snapshot firePrice and live orderbook finalPrice
+		// inside refreshHunterV7OpenPreflight (matching U11's pullback check).
+		if p.ConditionalSource == store.LifecycleEntrySourceLLMTriggerConditional {
+			c.V7ConditionalSource = store.LifecycleEntrySourceLLMTriggerConditional
+		}
 		if c.V7ConfirmSummary != nil {
 			s := c.V7ConfirmSummary.Clone()
 			barClose := p.FiredBarClose
@@ -275,17 +339,14 @@ func (at *AutoTrader) fireTimeCandidateWithPrice(p *hunterV7PendingEntry, now ti
 			}
 			s.UpsertBarEvidence(ev)
 
+			// U12b F4: use the single shared hunterV7PullbackModeConfirmCode
+			// helper so registration (llmTriggerDefersConfirm) and fire-time
+			// settlement agree identically.
 			settledByPullback := func(code string) bool {
-				switch code {
-				case "5m_or_15m_close_below_trigger", "no_new_high_after_rejection":
-					return p.Side == "short"
-				case "5m_or_15m_close_above_trigger", "no_new_low_after_reclaim":
-					return p.Side == "long"
-				case "live_price_in_entry_zone":
+				if code == "live_price_in_entry_zone" {
 					return hunterV7PriceInsideOriginalEntryZone(c.V7EntryZone, firePrice)
-				default:
-					return false
 				}
+				return hunterV7PullbackModeConfirmCode(p.Side, code)
 			}
 			remaining := make([]local.V7ConfirmationCheck, 0, len(s.MissingReview))
 			for _, chk := range s.MissingReview {

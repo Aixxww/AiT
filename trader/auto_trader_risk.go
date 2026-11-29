@@ -2444,8 +2444,10 @@ func hunterV7PriceInsideOriginalEntryZone(zone local.V7PriceZone, price float64)
 // for live-price (non-conditional) opens that require live_price_in_entry_zone,
 // calling the single shared tolerance-band helper
 // kernel.HunterV7CandidateInsideEntryZone -> local.V7PriceInsideEntryZone
-// (U10 / P1-2). For U11 pullback conditional entries at fire time (F2),
-// membership is validated strictly against the ORIGINAL entry zone [Lower, Upper].
+// (U10 / P1-2). For U11 and U12 pullback conditional entries at fire time
+// (U11 F2 / U12b F7), membership is validated strictly against the ORIGINAL
+// entry zone [Lower, Upper] on both snapshot firePrice and live orderbook
+// finalPrice (and fails closed when price <= 0).
 func validateHunterV7EntryZone(candidate *kernel.CandidateCoin, decision *kernel.Decision, price float64) error {
 	if candidate == nil || decision == nil {
 		return nil
@@ -2459,18 +2461,28 @@ func validateHunterV7EntryZone(candidate *kernel.CandidateCoin, decision *kernel
 			return nil
 		}
 	}
-	if !containsStringValue(candidate.V7RequiredConfirms, "live_price_in_entry_zone") {
-		return nil
-	}
-	if price <= 0 || candidate.V7EntryZone.Lower <= 0 || candidate.V7EntryZone.Upper <= 0 {
-		return nil
-	}
-	if candidate.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback ||
-		decision.HunterV7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback {
+	isPullbackFire := candidate.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback ||
+		decision.HunterV7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback ||
+		candidate.V7ConditionalSource == store.LifecycleEntrySourceLLMTriggerConditional ||
+		decision.HunterV7ConditionalSource == store.LifecycleEntrySourceLLMTriggerConditional
+	if isPullbackFire {
+		if candidate.V7EntryZone.Lower <= 0 || candidate.V7EntryZone.Upper <= 0 {
+			return nil
+		}
+		if price <= 0 {
+			return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: missing live price for pullback original entry zone check [%.8f, %.8f] (live_price_in_entry_zone)",
+				candidate.V7SetupType, decision.Symbol, candidate.V7EntryZone.Lower, candidate.V7EntryZone.Upper)
+		}
 		if !hunterV7PriceInsideOriginalEntryZone(candidate.V7EntryZone, price) {
 			return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: live price %.8f is outside original entry zone [%.8f, %.8f] (live_price_in_entry_zone)",
 				candidate.V7SetupType, decision.Symbol, price, candidate.V7EntryZone.Lower, candidate.V7EntryZone.Upper)
 		}
+		return nil
+	}
+	if !containsStringValue(candidate.V7RequiredConfirms, "live_price_in_entry_zone") {
+		return nil
+	}
+	if price <= 0 || candidate.V7EntryZone.Lower <= 0 || candidate.V7EntryZone.Upper <= 0 {
 		return nil
 	}
 	if !kernel.HunterV7CandidateInsideEntryZone(*candidate, price) {

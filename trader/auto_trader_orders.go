@@ -88,6 +88,12 @@ func (at *AutoTrader) executeDecisionWithRecord(ctx *kernel.Context, decision *k
 		if decision.HunterV7ConditionalEntry {
 			return at.registerHunterV7ConditionalEntry(ctx, decision, side, actionRecord, time.Now())
 		}
+		// U12 / P1-3 defense-in-depth: an unrouted non-stamped Hunter v7 open
+		// carrying a trigger object must never silently execute at market.
+		if at.isHunterV7Strategy() && decision.Trigger != nil {
+			return fmt.Errorf("❌ [HUNTER V7 CONDITIONAL] %s %s blocked: open decision with trigger must register via conditional path, never market-open (%s)",
+				decision.Symbol, decision.Action, store.V7BlockedReasonLLMTriggerConditionalFailed)
+		}
 		if side == "long" {
 			return at.executeOpenLongWithRecord(ctx, decision, actionRecord)
 		}

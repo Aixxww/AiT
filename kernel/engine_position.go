@@ -2,9 +2,12 @@ package kernel
 
 import (
 	"fmt"
+	"math"
+	"strings"
 
 	"github.com/Aixxww/AiT/logger"
 	"github.com/Aixxww/AiT/market"
+	"github.com/Aixxww/AiT/provider/local"
 	"github.com/Aixxww/AiT/store"
 )
 
@@ -42,6 +45,10 @@ func validateDecisions(decisions []Decision, accountEquity float64, btcEthLevera
 }
 
 func validateDecision(d *Decision, accountEquity float64, btcEthLeverage, altcoinLeverage int, btcEthPosRatio, altcoinPosRatio float64, hunterScoreMap map[string]HunterScoreInfo, priceMap map[string]float64, rrFloor DecisionRRFloor, minOpenConfidence int) error {
+	return validateDecisionForMode(d, accountEquity, btcEthLeverage, altcoinLeverage, btcEthPosRatio, altcoinPosRatio, hunterScoreMap, priceMap, rrFloor, minOpenConfidence, true)
+}
+
+func validateDecisionForMode(d *Decision, accountEquity float64, btcEthLeverage, altcoinLeverage int, btcEthPosRatio, altcoinPosRatio float64, hunterScoreMap map[string]HunterScoreInfo, priceMap map[string]float64, rrFloor DecisionRRFloor, minOpenConfidence int, allowU12LLMTrigger bool) error {
 	validActions := map[string]bool{
 		"open_long":   true,
 		"open_short":  true,
@@ -112,10 +119,10 @@ func validateDecision(d *Decision, accountEquity float64, btcEthLeverage, altcoi
 			}
 		}
 
-		// P0-2 / #106 (AUD-B5): the RR check below uses a REAL entry price,
-		// never the model's own trigger.trigger_price and never a fabricated
-		// fallback. See decisionRREntryPrice.
-		entryPrice, ok := decisionRREntryPrice(d, priceMap)
+		// P0-2 / #106 (AUD-B5) + U12b F2: the RR check below uses a REAL entry
+		// price, never an arbitrary/unrouted trigger and never a fabricated
+		// fallback. See decisionRREntryPriceForMode.
+		entryPrice, ok := decisionRREntryPriceForMode(d, priceMap, allowU12LLMTrigger)
 		if !ok {
 			return fmt.Errorf("risk/reward check has no real entry price for %s (no backend conditional trigger, no market price)", d.Symbol)
 		}
@@ -224,23 +231,35 @@ func validateDecision(d *Decision, accountEquity float64, btcEthLeverage, altcoi
 }
 
 // decisionRREntryPrice is the entry price the kernel RR check measures from
-// (#106 / AUD-B5):
-//   - a Hunter v7 conditional entry: the backend trigger
-//     (Decision.HunterV7TriggerPrice, hydrated from the selected signal
-//     before validation); the trader registers it at that trigger;
-//   - every other open: the live market price from priceMap; the trader
-//     opens these at market.
+// (#106 / AUD-B5 + U12b F2):
+//   - a stamped Hunter v7 conditional entry (#162 / U11): the backend trigger
+//     (Decision.HunterV7TriggerPrice, hydrated from the selected signal before
+//     validation);
+//   - a non-stamped Hunter v7 U12 conditional open carrying a valid P1-3
+//     trigger object (Decision.Trigger != nil && TriggerPrice > 0 with a valid
+//     P1-3 required_close matching action): Decision.Trigger.TriggerPrice (the
+//     trader routes these exclusively to conditional registration and never
+//     opens them at market, then validates trigger geometry and re-computes RR
+//     at both trigger and live fire price);
+//   - every other open (including non-Hunter-v7 strategies, trigger-less opens,
+//     and bare/invalid triggers): the live market price from priceMap.
 //
-// The model's trigger.trigger_price is never used: a trigger placed next to
-// the stop inflated RR. With neither price available the check has no real
-// entry and ok is false; the former SL+0.2*(TP-SL) fallback always gave RR
-// 4.0 and so passed every floor.
+// With neither price available the check has no real entry and ok is false;
+// the former SL+0.2*(TP-SL) fallback always gave RR 4.0 and so passed every
+// floor.
 func decisionRREntryPrice(d *Decision, priceMap map[string]float64) (float64, bool) {
+	return decisionRREntryPriceForMode(d, priceMap, true)
+}
+
+func decisionRREntryPriceForMode(d *Decision, priceMap map[string]float64, allowU12LLMTrigger bool) (float64, bool) {
 	if d == nil {
 		return 0, false
 	}
 	if d.HunterV7ConditionalEntry && d.HunterV7TriggerPrice > 0 {
 		return d.HunterV7TriggerPrice, true
+	}
+	if allowU12LLMTrigger && !d.HunterV7ConditionalEntry && decisionHasValidU12Trigger(d) {
+		return d.Trigger.TriggerPrice, true
 	}
 	if p := priceMap[d.Symbol]; p > 0 {
 		return p, true
@@ -249,4 +268,48 @@ func decisionRREntryPrice(d *Decision, priceMap map[string]float64) (float64, bo
 		return p, true
 	}
 	return 0, false
+}
+
+// decisionHasValidU12Trigger reports whether a non-stamped Hunter v7 open
+// carries a syntactically valid U12 P1-3 trigger object with a positive finite
+// trigger_price and a direction-matching P1-3 required_close code. Bare
+// triggers lacking required_close (e.g. AUD-B5 test fixtures) return false so
+// they keep measuring RR against live market price.
+func decisionHasValidU12Trigger(d *Decision) bool {
+	if d == nil || d.HunterV7ConditionalEntry || d.Trigger == nil {
+		return false
+	}
+	if d.Action != "open_long" && d.Action != "open_short" {
+		return false
+	}
+	tp := d.Trigger.TriggerPrice
+	if !(tp > 0) || math.IsNaN(tp) || math.IsInf(tp, 0) {
+		return false
+	}
+	if d.Trigger.ExpiresInBars < 0 {
+		return false
+	}
+	if act := strings.TrimSpace(d.Trigger.ActionIfTriggered); act != "" && !strings.EqualFold(act, d.Action) {
+		return false
+	}
+	code := strings.TrimSpace(d.Trigger.RequiredClose)
+	if code == "" {
+		return false
+	}
+	if code == "live_price_in_entry_zone" || code == local.V7ConfirmPullbackRejection {
+		return true
+	}
+	if !local.V7ConfirmIsClosedBarTrigger(code) {
+		return false
+	}
+	switch code {
+	case "5m_or_15m_close_below_trigger":
+		return d.Action == "open_short"
+	case "5m_or_15m_close_above_trigger", "5m_or_15m_close_above_entry_zone":
+		return d.Action == "open_long"
+	case "5m_or_15m_close_through_breakout_level":
+		return true
+	default:
+		return false
+	}
 }
