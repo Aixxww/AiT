@@ -298,7 +298,9 @@ func HunterV7ExecutionGeometryForConfig(cfg *store.StrategyConfig) HunterV7Execu
 	geometry.ClassProfiles = riskControl.EffectiveV7ClassProfiles()
 	geometry.SetupOverrides = riskControl.EffectiveV7SetupGeometryOverrides()
 	if cfg.CoinSource.Hunter != nil {
-		geometry.ConditionalClasses = store.EffectiveV7ConditionalEntry(cfg.CoinSource.Hunter.V7ConditionalEntry).ClassSet()
+		ce := store.EffectiveV7ConditionalEntry(cfg.CoinSource.Hunter.V7ConditionalEntry)
+		geometry.ConditionalEntryEnabled = ce.Enabled
+		geometry.ConditionalClasses = ce.ClassSet()
 	}
 	if cfg.CoinSource.Hunter != nil {
 		geometry.T2ReviewableStates = store.EffectiveV7T2ReviewableStates(cfg.CoinSource.Hunter.V7T2Lifecycle)
@@ -902,9 +904,14 @@ func (e *StrategyEngine) hunterV7PromptItems(ctx *Context, positionSymbols map[s
 		// Settle live-confirmable required confirmations before tiering, using
 		// strictly closed bars at the cycle's prompt time (U5/M2b).
 		coin = hunterV7ApplyLiveConfirmationsAt(coin, data, hunterV7PromptTime(ctx))
-		tier, reason := classifyHunterV7CandidateTierWithGeometry(coin, geometry)
+		itemGeom := geometry
+		if coin.V7ConditionalEntry && coin.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback {
+			itemGeom.retainAssemblyReboundConditional = true
+		}
+		tier, reason := classifyHunterV7CandidateTierWithGeometry(coin, itemGeom)
 		coin.V7ExecutionTier = tier
 		coin.V7TierReason = reason
+		hunterV7SyncLadderReboundConditionalStamp(&coin, geometry)
 		coin.V7RRVerdict = nil
 		if isHunterV7RRInfeasibleReason(reason) {
 			cycleNum := ctx.CallCount
@@ -926,6 +933,7 @@ func (e *StrategyEngine) hunterV7PromptItems(ctx *Context, positionSymbols map[s
 		tier, reason = hunterV7TierFromPromptReadiness(coin, tier, reason, readiness)
 		coin.V7ExecutionTier = tier
 		coin.V7TierReason = reason
+		hunterV7SyncLadderReboundConditionalStamp(&coin, geometry)
 		// P1-4B shadow: observe whale_flow second-confirmation hypothesis
 		// across rounds. Shadow only — never changes the tier or the prompt.
 		if data != nil {
@@ -1036,6 +1044,8 @@ func hunterV7CandidateWithLiveMarketPrice(coin CandidateCoin, data *market.Data)
 		case !coin.V7ConditionalEntry:
 			coin.V7RRReferencePrice = 0
 		}
+	} else if coin.V7ConditionalEntry && coin.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback && coin.V7TriggerPrice > 0 {
+		coin.V7RRReferencePrice = coin.V7TriggerPrice
 	}
 	return coin
 }
@@ -1431,18 +1441,20 @@ func buildHunterV7SuggestedTrigger(coin CandidateCoin) *DecisionTrigger {
 }
 
 type hunterV7ExecutionGeometry struct {
-	CurrentPrice          float64 `json:"current_price,omitempty"`
-	EntryZoneLower        float64 `json:"entry_zone_lower,omitempty"`
-	EntryZoneUpper        float64 `json:"entry_zone_upper,omitempty"`
-	EntryZonePositionPct  float64 `json:"entry_zone_position_pct,omitempty"`
-	DistanceToEntryPct    float64 `json:"distance_to_entry_pct,omitempty"`
-	InsideEntryZone       bool    `json:"inside_entry_zone"`
-	PriceOutsideEntryZone bool    `json:"price_outside_entry_zone,omitempty"`
-	TriggerPrice          float64 `json:"trigger_price,omitempty"`
-	StopDistancePct       float64 `json:"stop_distance_pct,omitempty"`
-	NearestTargetPrice    float64 `json:"nearest_target_price,omitempty"`
-	NearestTargetRRPct    float64 `json:"nearest_target_rr,omitempty"`
-	RemoteTargetOnly      bool    `json:"remote_target_only,omitempty"`
+	CurrentPrice            float64 `json:"current_price,omitempty"`
+	EntryZoneLower          float64 `json:"entry_zone_lower,omitempty"`
+	EntryZoneUpper          float64 `json:"entry_zone_upper,omitempty"`
+	EffectiveEntryZoneLower float64 `json:"effective_entry_zone_lower,omitempty"`
+	EffectiveEntryZoneUpper float64 `json:"effective_entry_zone_upper,omitempty"`
+	EntryZonePositionPct    float64 `json:"entry_zone_position_pct,omitempty"`
+	DistanceToEntryPct      float64 `json:"distance_to_entry_pct,omitempty"`
+	InsideEntryZone         bool    `json:"inside_entry_zone"`
+	PriceOutsideEntryZone   bool    `json:"price_outside_entry_zone,omitempty"`
+	TriggerPrice            float64 `json:"trigger_price,omitempty"`
+	StopDistancePct         float64 `json:"stop_distance_pct,omitempty"`
+	NearestTargetPrice      float64 `json:"nearest_target_price,omitempty"`
+	NearestTargetRRPct      float64 `json:"nearest_target_rr,omitempty"`
+	RemoteTargetOnly        bool    `json:"remote_target_only,omitempty"`
 }
 
 func buildHunterV7ExecutionGeometry(coin CandidateCoin) *hunterV7ExecutionGeometry {
@@ -1465,6 +1477,17 @@ func buildHunterV7ExecutionGeometry(coin CandidateCoin) *hunterV7ExecutionGeomet
 		InsideEntryZone:       inside,
 		PriceOutsideEntryZone: !inside,
 		TriggerPrice:          HunterV7DisplayTriggerPrice(coin),
+	}
+	if coin.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback {
+		if effLo, effHi, ok := local.V7EffectiveEntryZone(
+			coin.V7EntryZone,
+			local.V7Direction(strings.ToUpper(strings.TrimSpace(coin.Direction))),
+			local.V7SetupType(coin.V7SetupType),
+			HunterV7CandidateATR15m(coin),
+		); ok {
+			geo.EffectiveEntryZoneLower = effLo
+			geo.EffectiveEntryZoneUpper = effHi
+		}
 	}
 	if pos, ok := local.V7ZonePositionPctClamped(coin.V7EntryZone, price); ok {
 		geo.EntryZonePositionPct = pos

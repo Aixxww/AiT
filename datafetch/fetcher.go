@@ -6,6 +6,7 @@ import (
 	"log"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -66,6 +67,72 @@ type DataFetcher struct {
 	// Fix 05: carried slow-tier data of the two-tier fetch (cfg.Tiered).
 	tieredMu sync.Mutex
 	tiered   *tieredState
+
+	// U11 F9: owner-scoped pinned symbols (e.g. active pending conditional
+	// entries) guaranteed to stay in the detail set so 5m/15m klines keep
+	// flowing regardless of TopNForDetail ranking.
+	pinnedMu      sync.RWMutex
+	pinnedByOwner map[string][]string
+}
+
+// SetPinnedDetailSymbols replaces the pinned detail symbol set for owner.
+// Passing an empty slice clears owner's pins. Safe for concurrent use.
+func (f *DataFetcher) SetPinnedDetailSymbols(owner string, symbols []string) {
+	if f == nil {
+		return
+	}
+	owner = strings.TrimSpace(owner)
+	if owner == "" {
+		owner = "default"
+	}
+	norm := make([]string, 0, len(symbols))
+	seen := make(map[string]struct{}, len(symbols))
+	for _, s := range symbols {
+		u := strings.ToUpper(strings.TrimSpace(s))
+		if u == "" {
+			continue
+		}
+		if _, dup := seen[u]; dup {
+			continue
+		}
+		seen[u] = struct{}{}
+		norm = append(norm, u)
+	}
+	sort.Strings(norm)
+	f.pinnedMu.Lock()
+	if f.pinnedByOwner == nil {
+		f.pinnedByOwner = make(map[string][]string)
+	}
+	if len(norm) == 0 {
+		delete(f.pinnedByOwner, owner)
+	} else {
+		f.pinnedByOwner[owner] = norm
+	}
+	f.pinnedMu.Unlock()
+}
+
+func (f *DataFetcher) pinnedDetailSymbols() []string {
+	if f == nil {
+		return nil
+	}
+	f.pinnedMu.RLock()
+	defer f.pinnedMu.RUnlock()
+	if len(f.pinnedByOwner) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var out []string
+	for _, list := range f.pinnedByOwner {
+		for _, s := range list {
+			if _, dup := seen[s]; dup {
+				continue
+			}
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // SetErrorSink replaces the ErrorSink (TA-6) for later requests, so one
@@ -223,6 +290,7 @@ func (f *DataFetcher) FetchWithOptions(ctx context.Context, opts FetchOptions) (
 		snapshots, detail, tm = f.fetchTieredData(ctx, bulk.tickers, bulk.premiums)
 	} else {
 		detailSymbols := selectDetailSymbols(f.symbols, bulk.tickers, bulk.premiums, f.cfg.TopNForDetail)
+		detailSymbols = mergePinnedDetailSymbols(detailSymbols, f.symbols, f.pinnedDetailSymbols())
 		snapshots, detail = f.fetchPerSymbolData(ctx, f.symbols, detailSymbols, bulk.tickers, bulk.premiums, perSymbolPlan{
 			klines:     klineIntervals,
 			slowKlines: opts.SlowKlineIntervals,

@@ -116,11 +116,14 @@ type hunterV7V2Signal struct {
 	// probation until a cell evaluation exists).
 	CellStatus string `json:"cell_status"`
 
-	EntryZoneLowerPrice     float64  `json:"entry_zone_lower_price"`
-	EntryZoneUpperPrice     float64  `json:"entry_zone_upper_price"`
-	ZonePositionPct         *float64 `json:"zone_position_pct,omitempty"`
-	PriceOutsideEntryZone   bool     `json:"price_outside_entry_zone,omitempty"`
-	TriggerPrice            float64  `json:"trigger_price,omitempty"`
+	EntryZoneLowerPrice          float64  `json:"entry_zone_lower_price"`
+	EntryZoneUpperPrice          float64  `json:"entry_zone_upper_price"`
+	EffectiveEntryZoneLowerPrice float64  `json:"effective_entry_zone_lower_price,omitempty"`
+	EffectiveEntryZoneUpperPrice float64  `json:"effective_entry_zone_upper_price,omitempty"`
+	ZonePositionPct              *float64 `json:"zone_position_pct,omitempty"`
+	PriceOutsideEntryZone        bool     `json:"price_outside_entry_zone,omitempty"`
+	ReboundState                 string   `json:"rebound_state,omitempty"`
+	TriggerPrice                 float64  `json:"trigger_price,omitempty"`
 	InvalidationPrice       float64  `json:"invalidation_price"`
 	InvalidationDistancePct *float64 `json:"invalidation_distance_pct,omitempty"`
 
@@ -163,12 +166,15 @@ type hunterV7V2MenuBasis struct {
 // hunterV7V2Execution: the backend envelope (code admission state and the
 // limits the backend validates).
 type hunterV7V2Execution struct {
-	Tier            string           `json:"tier"`
-	TierReason      string           `json:"tier_reason"`
-	EntryPermission string           `json:"entry_permission"`
-	LLMRole         string           `json:"llm_role"`
-	DoctrineVersion string           `json:"doctrine_version"`
-	Limits          hunterV7V2Limits `json:"limits"`
+	Tier                      string           `json:"tier"`
+	TierReason                string           `json:"tier_reason"`
+	EntryPermission           string           `json:"entry_permission"`
+	ConditionalEntryMode      string           `json:"conditional_entry_mode,omitempty"`
+	ConditionalSource         string           `json:"conditional_source,omitempty"`
+	ConditionalTriggerConfirm string           `json:"conditional_trigger_confirm,omitempty"`
+	LLMRole                   string           `json:"llm_role"`
+	DoctrineVersion           string           `json:"doctrine_version"`
+	Limits                    hunterV7V2Limits `json:"limits"`
 }
 
 type hunterV7V2Limits struct {
@@ -279,7 +285,7 @@ func (e *StrategyEngine) buildHunterV7V2Payload(item hunterV7PromptCandidate, pr
 	}
 
 	priceOutside := HunterV7CandidatePriceOutsideEntryZone(coin, price)
-	llmRole := e.hunterV7PromptConfig().LLMRole(coin.V7SignalClass, coin.V7ConditionalEntry)
+	llmRole := e.hunterV7CandidateLLMRole(coin)
 	triggerPrice := coin.V7TriggerPrice
 	if triggerPrice <= 0 {
 		// U10b Fix 2: do NOT populate signal.trigger_price from the derived
@@ -318,6 +324,18 @@ func (e *StrategyEngine) buildHunterV7V2Payload(item hunterV7PromptCandidate, pr
 	if coin.V7Stack == local.V7StackT2 {
 		s.LifecycleState = hunterV7V2Enum("lifecycle", coin.V7LifecycleState)
 	}
+	if coin.V7ConditionalEntry && coin.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback {
+		s.ReboundState = "rebound_pending"
+		if effLo, effHi, ok := local.V7EffectiveEntryZone(
+			coin.V7EntryZone,
+			local.V7Direction(strings.ToUpper(strings.TrimSpace(coin.Direction))),
+			local.V7SetupType(coin.V7SetupType),
+			HunterV7CandidateATR15m(coin),
+		); ok {
+			s.EffectiveEntryZoneLowerPrice = effLo
+			s.EffectiveEntryZoneUpperPrice = effHi
+		}
+	}
 	if price > 0 && coin.V7Invalidation.Price > 0 {
 		s.InvalidationDistancePct = hunterV7V2Ptr(hunterV7V2Round((coin.V7Invalidation.Price-price)/price*100, 4))
 	}
@@ -346,7 +364,7 @@ func (e *StrategyEngine) buildHunterV7V2Payload(item hunterV7PromptCandidate, pr
 		Tier:            hunterV7V2Enum("tier", item.Tier),
 		TierReason:      hunterV7V2ReasonCode(item.Reason),
 		EntryPermission: buildHunterV7ExecutionContract(coin).EntryPermission,
-		LLMRole:         hunterV7V2Enum("role", e.hunterV7PromptConfig().LLMRole(coin.V7SignalClass, coin.V7ConditionalEntry)),
+		LLMRole:         hunterV7V2Enum("role", llmRole),
 		DoctrineVersion: e.hunterV7PromptConfig().DoctrineVersion(),
 		Limits: hunterV7V2Limits{
 			MinRRRatio:         minRR,
@@ -356,7 +374,19 @@ func (e *StrategyEngine) buildHunterV7V2Payload(item hunterV7PromptCandidate, pr
 			DriftReference:     driftRef,
 		},
 	}
+	if coin.V7ConditionalEntry && coin.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback {
+		x.ConditionalEntryMode = store.V7ConditionalModePullbackRejection
+		x.ConditionalSource = store.LifecycleEntrySourceLadderReboundPullback
+		x.ConditionalTriggerConfirm = local.V7ConfirmPullbackRejection
+	}
 	return hunterV7V2Payload{Market: m, Signal: s, Execution: x}
+}
+
+func (e *StrategyEngine) hunterV7CandidateLLMRole(coin CandidateCoin) string {
+	if coin.V7ConditionalEntry && coin.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback {
+		return store.V7LLMRoleDecideBeforeTrigger
+	}
+	return e.hunterV7PromptConfig().LLMRole(coin.V7SignalClass, coin.V7ConditionalEntry)
 }
 
 // hunterV7V2Menus builds the M2 stop / target menus from the closed bars

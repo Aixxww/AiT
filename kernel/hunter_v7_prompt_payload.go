@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	local "github.com/Aixxww/AiT/provider/local"
+	"github.com/Aixxww/AiT/store"
 )
 
 // V7PromptPayload is the single serialization surface for a Hunter v7 signal
@@ -164,6 +165,13 @@ type hunterV7ExecutionContract struct {
 	MaxDriftPct    float64 `json:"max_drift_pct,omitempty"`
 	DriftReference string  `json:"drift_reference,omitempty"`
 	TriggerPrice   float64 `json:"trigger_price,omitempty"`
+	// U11 / P1-1: explicit pullback conditional-entry metadata for native
+	// ladder rebound_pending candidates (omitted for all other candidates).
+	ConditionalEntryMode      string `json:"conditional_entry_mode,omitempty"`
+	ConditionalSource         string `json:"conditional_source,omitempty"`
+	ReboundState              string `json:"rebound_state,omitempty"`
+	ConditionalTriggerConfirm string `json:"conditional_trigger_confirm,omitempty"`
+	LLMRole                   string `json:"llm_role,omitempty"`
 }
 
 func buildHunterV7ExecutionContract(coin CandidateCoin) hunterV7ExecutionContract {
@@ -182,6 +190,13 @@ func buildHunterV7ExecutionContract(coin CandidateCoin) hunterV7ExecutionContrac
 	case coin.V7ConditionalEntry:
 		contract.EntryPermission = "conditional_on_trigger"
 		contract.TriggerPrice = coin.V7TriggerPrice
+		if coin.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback {
+			contract.ConditionalEntryMode = store.V7ConditionalModePullbackRejection
+			contract.ConditionalSource = store.LifecycleEntrySourceLadderReboundPullback
+			contract.ReboundState = "rebound_pending"
+			contract.ConditionalTriggerConfirm = local.V7ConfirmPullbackRejection
+			contract.LLMRole = store.V7LLMRoleDecideBeforeTrigger
+		}
 	case coin.V7ExecutionTier == "EXECUTABLE":
 		contract.EntryPermission = "backend_checks_required"
 	case coin.V7ExecutionTier == "REVIEWABLE":

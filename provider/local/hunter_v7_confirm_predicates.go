@@ -49,6 +49,10 @@ const (
 	v7ConfirmTakerNotFlipping    = 0.50
 	v7ConfirmVolumeBurstExpands  = 1.2
 	v7ConfirmVolumeBurstLookback = 8
+
+	// V7ConfirmPullbackRejection (U11 / P1-1) is the single U5 shared closed-bar
+	// rejection confirmation predicate for pullback conditional entries.
+	V7ConfirmPullbackRejection = "5m_or_15m_pullback_rejection_confirmed"
 )
 
 // V7ConfirmTakerLongThreshold is the taker_flow_confirms_long floor for a
@@ -126,6 +130,12 @@ var v7SharedConfirmPredicates = map[string]v7ConfirmPredicate{
 	"5m_or_15m_close_below_trigger": func(code string, f V7ConfirmFacts) (V7ConfirmationCheck, bool) {
 		return v7ClosedBarThroughEdgePredicate(code, f, f.EntryZone.Lower, false, "short trigger has not cleared entry-zone lower bound on closed 5m/15m bar")
 	},
+	// Pullback rejection confirmation (U11 / P1-1): evaluated strictly on the
+	// latest CLOSED 5m or 15m bar's OHLC against the entry zone. Spot/live price
+	// NEVER satisfies or fails this code.
+	V7ConfirmPullbackRejection: func(code string, f V7ConfirmFacts) (V7ConfirmationCheck, bool) {
+		return v7ClosedBarPullbackRejectionPredicate(code, f)
+	},
 }
 
 // v7ConfirmPredicateAliases are codes that share another code's predicate
@@ -189,7 +199,8 @@ func V7ConfirmBarTimeframes(code string) []string {
 		return []string{"15m"}
 	case "5m_or_15m_close_above_trigger",
 		"5m_or_15m_close_through_breakout_level",
-		"5m_or_15m_close_below_trigger":
+		"5m_or_15m_close_below_trigger",
+		V7ConfirmPullbackRejection:
 		return []string{"5m", "15m"}
 	default:
 		return nil
@@ -482,6 +493,164 @@ func v7ClosedBarThroughEdgePredicate(code string, f V7ConfirmFacts, edge float64
 	return check, true
 }
 
+// V7ClosedBarReenteredEntryZone (U11 / P1-1, F2) reports whether a closed bar
+// genuinely re-entered the normalized ORIGINAL entry zone [Lower, Upper]: the
+// bar's [Low, High] range intersects the zone AND its Close lies inside
+// [Lower, Upper]. A wick-only touch that closes outside the zone is NOT
+// re-entry. Fail-closed on invalid zone, direction, or bar OHLC.
+func V7ClosedBarReenteredEntryZone(bar V7Bar, zone V7PriceZone, dir V7Direction) bool {
+	normDir := v7NormalizeDirection(dir)
+	if normDir == "" {
+		return false
+	}
+	if !v7ValidPositive(zone.Lower) || !v7ValidPositive(zone.Upper) {
+		return false
+	}
+	if !v7ValidPositive(bar.High) || !v7ValidPositive(bar.Low) || !v7ValidPositive(bar.Close) || bar.High < bar.Low {
+		return false
+	}
+	lower, upper := zone.Lower, zone.Upper
+	if lower > upper {
+		lower, upper = upper, lower
+	}
+	return bar.High >= lower && bar.Low <= upper && bar.Close >= lower && bar.Close <= upper
+}
+
+// v7ClosedBarPullbackRejectionPredicate (U11 / P1-1, F2) evaluates
+// 5m_or_15m_pullback_rejection_confirmed strictly on the latest CLOSED 5m or
+// 15m bar's OHLC against the normalized ORIGINAL entry zone [Lower, Upper].
+// Spot/live f.Price is never read.
+//
+// Exact closed-bar rejection semantics (5m checked first, then 15m):
+//   - Requires valid positive OHLC with positive bar range (High > Low); zero-
+//     range / flat bars fail closed.
+//   - Locality (both directions):
+//       1. Bar range overlaps the ORIGINAL entry zone [Lower, Upper]:
+//          High >= Lower && Low <= Upper
+//       2. Bar closes INSIDE the ORIGINAL entry zone:
+//          Lower <= Close <= Upper
+//      A bar entirely outside the original zone can never confirm, at any
+//      distance.
+//   - SHORT:
+//       3. Bearish close: Close < Open
+//       4. Lower-half close (rejection off bar high): (High - Close) / (High - Low) >= 0.50
+//   - LONG (exact mirror):
+//       3. Bullish close: Close > Open
+//       4. Upper-half close (rejection off bar low): (Close - Low) / (High - Low) >= 0.50
+//
+// When neither timeframe carries a closed bar with OHLC, returns (failed, true)
+// so all stages fail closed consistently with v7ClosedBarThroughEdgePredicate.
+func v7ClosedBarPullbackRejectionPredicate(code string, f V7ConfirmFacts) (V7ConfirmationCheck, bool) {
+	normDir := v7NormalizeDirection(f.Direction)
+	if normDir == "" || !v7ValidPositive(f.EntryZone.Lower) || !v7ValidPositive(f.EntryZone.Upper) {
+		return V7ConfirmationCheck{
+			Code:     code,
+			Severity: V7ConfirmReviewWait,
+			Reason:   "entry zone or direction unavailable for pullback rejection confirmation",
+		}, false
+	}
+	lower, upper := f.EntryZone.Lower, f.EntryZone.Upper
+	if lower > upper {
+		lower, upper = upper, lower
+	}
+	refEdge := lower
+	reason := "short pullback rejection not confirmed on closed 5m/15m bar"
+	if normDir == V7DirLong {
+		refEdge = upper
+		reason = "long pullback rejection not confirmed on closed 5m/15m bar"
+	}
+
+	check := V7ConfirmationCheck{
+		Code:      code,
+		Threshold: refEdge,
+		Severity:  V7ConfirmReviewWait,
+		Reason:    reason,
+		Evidence: &V7ConfirmBarEvidence{
+			Code:          code,
+			Passed:        false,
+			Timeframe:     "5m|15m",
+			DecidingTF:    "none",
+			ReferenceEdge: refEdge,
+			ClosedOnly:    true,
+		},
+	}
+
+	hasOHLC := func(tf V7ExecutionTimeframeSummary, ok bool) bool {
+		return ok && v7ValidPositive(tf.LastOpen) && v7ValidPositive(tf.LastHigh) &&
+			v7ValidPositive(tf.LastLow) && v7ValidPositive(tf.LastClose) && tf.LastHigh >= tf.LastLow
+	}
+	barRejects := func(tf V7ExecutionTimeframeSummary) bool {
+		rng := tf.LastHigh - tf.LastLow
+		if rng <= 0 {
+			return false
+		}
+		overlapsZone := tf.LastHigh >= lower && tf.LastLow <= upper
+		closeInsideZone := tf.LastClose >= lower && tf.LastClose <= upper
+		if !overlapsZone || !closeInsideZone {
+			return false
+		}
+		if normDir == V7DirShort {
+			return tf.LastClose < tf.LastOpen &&
+				(tf.LastHigh-tf.LastClose)/rng >= 0.50
+		}
+		return tf.LastClose > tf.LastOpen &&
+			(tf.LastClose-tf.LastLow)/rng >= 0.50
+	}
+
+	tf5, ok5 := f.Timeframes["5m"]
+	has5 := hasOHLC(tf5, ok5)
+	tf15, ok15 := f.Timeframes["15m"]
+	has15 := hasOHLC(tf15, ok15)
+
+	pass5 := has5 && barRejects(tf5)
+	pass15 := has15 && barRejects(tf15)
+	if pass5 || pass15 {
+		decidingTF := "5m"
+		chosen := tf5
+		if !pass5 {
+			decidingTF = "15m"
+			chosen = tf15
+		}
+		check.Passed = true
+		check.Actual = chosen.LastClose
+		check.Evidence = &V7ConfirmBarEvidence{
+			Code:             code,
+			Passed:           true,
+			Timeframe:        "5m|15m",
+			DecidingTF:       decidingTF,
+			BarCloseTimeUnix: chosen.LastCloseTimeUnix,
+			BarClose:         chosen.LastClose,
+			ReferenceEdge:    refEdge,
+			ClosedOnly:       true,
+		}
+		return check, true
+	}
+
+	if !has5 && !has15 {
+		return check, true
+	}
+
+	decidingTF := "5m"
+	chosen := tf5
+	if !has5 {
+		decidingTF = "15m"
+		chosen = tf15
+	}
+	check.Passed = false
+	check.Actual = chosen.LastClose
+	check.Evidence = &V7ConfirmBarEvidence{
+		Code:             code,
+		Passed:           false,
+		Timeframe:        "5m|15m",
+		DecidingTF:       decidingTF,
+		BarCloseTimeUnix: chosen.LastCloseTimeUnix,
+		BarClose:         chosen.LastClose,
+		ReferenceEdge:    refEdge,
+		ClosedOnly:       true,
+	}
+	return check, true
+}
+
 func v7ZoneMid(z V7PriceZone) float64 {
 	if z.Lower <= 0 || z.Upper <= z.Lower {
 		return 0
@@ -495,12 +664,13 @@ func v7ZoneMid(z V7PriceZone) float64 {
 // OpenTime and CloseTime are optional Unix millisecond timestamps used to
 // populate LastCloseTimeUnix in bar evidence.
 type V7Bar struct {
-	OpenTime, CloseTime      int64
-	High, Low, Close, Volume float64
+	OpenTime, CloseTime            int64
+	Open, High, Low, Close, Volume float64
 }
 
 // V7TimeframeFactsFromBars builds the close facts the shared predicates read
-// (LastClose, EMA20, VWAP20) from closed bars, with the scoring-time rules:
+// (LastClose, LastOpen, LastHigh, LastLow, EMA20, VWAP20) from closed bars,
+// with the scoring-time rules:
 // VWAP20 over the last 20 bars and EMA20 only with at least 20 bars. A
 // caller that already holds an EMA20 series value passes it as ema20 (> 0);
 // otherwise EMA20 is computed from the bars.
@@ -513,6 +683,7 @@ func V7TimeframeFactsFromBars(timeframe string, bars []V7Bar, ema20 float64) (V7
 		kb[i] = klineBar{
 			OpenTime:  b.OpenTime,
 			CloseTime: b.CloseTime,
+			Open:      b.Open,
 			High:      b.High,
 			Low:       b.Low,
 			Close:     b.Close,
@@ -524,6 +695,9 @@ func V7TimeframeFactsFromBars(timeframe string, bars []V7Bar, ema20 float64) (V7
 		Timeframe:         timeframe,
 		CandleCount:       len(kb),
 		LastClose:         last.Close,
+		LastOpen:          last.Open,
+		LastHigh:          last.High,
+		LastLow:           last.Low,
 		LastCloseTimeUnix: v7BarCloseTimeUnix(last.OpenTime, last.CloseTime, timeframe),
 	}
 	if ema20 <= 0 && len(kb) >= 20 {

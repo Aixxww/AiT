@@ -280,6 +280,12 @@ func (f *DataFetcher) fetchTieredData(ctx context.Context, tickers map[string]*t
 	st.fetches++
 
 	order, top := tieredOrder(f.symbols, tickers, premiums, tc.T2InputsTopN)
+	if pinned := f.pinnedDetailSymbols(); len(pinned) > 0 {
+		order = mergePinnedDetailSymbols(order, f.symbols, pinned)
+		for _, s := range pinned {
+			top[s] = true
+		}
+	}
 	all := bulkBaseSnapshots(f.symbols, tickers, premiums)
 
 	workers := f.cfg.MaxWorkers

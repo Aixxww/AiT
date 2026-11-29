@@ -29,6 +29,13 @@ type persistedPendingEntry struct {
 	ExpiresAt         time.Time
 	ReroutedFromGuard bool
 	ReroutedBlockCode string
+	ConditionalSource string
+	TriggerMode       string
+	ReentryObserved   bool
+	LastBarClose      int64
+	Last5mBarClose    int64
+	Last15mBarClose   int64
+	ArmedAt           time.Time
 }
 
 func encodePendingEntry(p *hunterV7PendingEntry) (string, error) {
@@ -37,6 +44,10 @@ func encodePendingEntry(p *hunterV7PendingEntry) (string, error) {
 		Decision: p.Decision, Candidate: p.Candidate, Side: p.Side, Trigger: p.Trigger,
 		Invalidation: p.Invalidation, CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt,
 		ReroutedFromGuard: p.ReroutedFromGuard, ReroutedBlockCode: p.ReroutedBlockCode,
+		ConditionalSource: p.ConditionalSource, TriggerMode: p.TriggerMode,
+		ReentryObserved: p.ReentryObserved, LastBarClose: p.LastBarClose,
+		Last5mBarClose: p.Last5mBarClose, Last15mBarClose: p.Last15mBarClose,
+		ArmedAt: p.ArmedAt,
 	})
 	if err != nil {
 		return "", err
@@ -57,6 +68,10 @@ func decodePendingEntry(payload string) (*hunterV7PendingEntry, error) {
 		Decision: pe.Decision, Candidate: pe.Candidate, Side: pe.Side, Trigger: pe.Trigger,
 		Invalidation: pe.Invalidation, CreatedAt: pe.CreatedAt, ExpiresAt: pe.ExpiresAt,
 		ReroutedFromGuard: pe.ReroutedFromGuard, ReroutedBlockCode: pe.ReroutedBlockCode,
+		ConditionalSource: pe.ConditionalSource, TriggerMode: pe.TriggerMode,
+		ReentryObserved: pe.ReentryObserved, LastBarClose: pe.LastBarClose,
+		Last5mBarClose: pe.Last5mBarClose, Last15mBarClose: pe.Last15mBarClose,
+		ArmedAt: pe.ArmedAt,
 	}, nil
 }
 
@@ -82,12 +97,32 @@ func (at *AutoTrader) persistPendingEntry(p *hunterV7PendingEntry) {
 	if p.ReroutedFromGuard {
 		rec.EntrySource = store.LifecycleEntrySourceGuardConfirmReroute
 		rec.Note = fmt.Sprintf("%s: %s", store.LifecycleEntrySourceGuardConfirmReroute, p.ReroutedBlockCode)
+	} else if p.ConditionalSource != "" {
+		rec.EntrySource = p.ConditionalSource
+		rec.Note = fmt.Sprintf("%s: %s", p.ConditionalSource, local.V7ConfirmPullbackRejection)
 	}
 	if err := ds.CreateLifecycle(rec); err != nil {
 		logger.Errorf("  ⚠ [HUNTER V7 CONDITIONAL] %s %s pending entry not persisted: %v", p.Decision.Symbol, p.Side, err)
 		return
 	}
 	p.LifecycleID = rec.ID
+}
+
+// updatePersistedPendingEntry writes back mutated in-flight pullback state
+// (ReentryObserved, bar cursors, ArmedAt) to SQLite in the same cycle (F7).
+func (at *AutoTrader) updatePersistedPendingEntry(p *hunterV7PendingEntry) {
+	ds := at.lifecycleStore()
+	if ds == nil || p == nil || p.LifecycleID == 0 {
+		return
+	}
+	payload, err := encodePendingEntry(p)
+	if err != nil {
+		logger.Errorf("  ⚠ [HUNTER V7 CONDITIONAL] %s %s pending entry state not persisted (encode): %v", p.Decision.Symbol, p.Side, err)
+		return
+	}
+	if err := ds.UpdateLifecycle(p.LifecycleID, map[string]interface{}{"pending_payload": payload}); err != nil {
+		logger.Errorf("  ⚠ [HUNTER V7 CONDITIONAL] %s %s pending row %d payload not updated: %v", p.Decision.Symbol, p.Side, p.LifecycleID, err)
+	}
 }
 
 // closePendingEntryRecord moves the pending_entry row to fired or cancelled.
@@ -175,31 +210,103 @@ func (at *AutoTrader) fireTimeCandidateWithPrice(p *hunterV7PendingEntry, now ti
 		c.V7ConfirmSummary = s
 	}
 	sym := at.latestSymbolSnapshot(p.Decision.Symbol)
+	firePrice := 0.0
 	if sym == nil {
 		at.applyMissingFireSnapshotAge(&c, p, now)
 		if p.FiredBarClose > 0 {
-			return c, p.FiredBarClose
+			firePrice = p.FiredBarClose
 		}
-		return c, 0
-	}
-	firePrice := sym.Price
-	if sym.Price > 0 {
-		if c.V7PriceContext == nil {
-			c.V7PriceContext = &local.V7PriceContext{}
-		}
-		c.V7PriceContext.Last = sym.Price
-	} else if p.FiredBarClose > 0 {
-		firePrice = p.FiredBarClose
-	}
-	if !sym.Timestamp.IsZero() {
-		age := now.Sub(sym.Timestamp).Milliseconds()
-		if age < 0 {
-			age = 0
-		}
-		c.V7DataFreshness.PriceAgeMs = age
-		c.V7DataFreshness.SnapshotAgeMs = age
 	} else {
-		at.applyMissingFireSnapshotAge(&c, p, now)
+		firePrice = sym.Price
+		if sym.Price > 0 {
+			if c.V7PriceContext == nil {
+				c.V7PriceContext = &local.V7PriceContext{}
+			}
+			c.V7PriceContext.Last = sym.Price
+		} else if p.FiredBarClose > 0 {
+			firePrice = p.FiredBarClose
+		}
+		if !sym.Timestamp.IsZero() {
+			age := now.Sub(sym.Timestamp).Milliseconds()
+			if age < 0 {
+				age = 0
+			}
+			c.V7DataFreshness.PriceAgeMs = age
+			c.V7DataFreshness.SnapshotAgeMs = age
+		} else {
+			at.applyMissingFireSnapshotAge(&c, p, now)
+		}
+	}
+
+	// U11 / P1-1: for a ladder rebound pullback conditional entry, firing on
+	// closed-bar zone re-entry + rejection settles the rebound_pending
+	// confirmation gap with the firing bar's evidence while forcing live
+	// entry-zone verification (V7ConditionalEntry=false) and full guard checks
+	// against firePrice.
+	if p.TriggerMode == store.V7ConditionalModePullbackRejection {
+		c.V7ConditionalEntry = false
+		if c.V7ConfirmSummary != nil {
+			s := c.V7ConfirmSummary.Clone()
+			barClose := p.FiredBarClose
+			if barClose <= 0 {
+				barClose = p.Trigger
+			}
+			var closeUnix int64
+			if p.FiredBarCloseTime > 0 {
+				closeUnix = p.FiredBarCloseTime / 1000
+			}
+			decidingTF := p.FiredBarTF
+			if decidingTF == "" {
+				decidingTF = "5m"
+			}
+			ev := local.V7ConfirmBarEvidence{
+				Code:             local.V7ConfirmPullbackRejection,
+				Passed:           true,
+				Timeframe:        "5m|15m",
+				DecidingTF:       decidingTF,
+				BarCloseTimeUnix: closeUnix,
+				BarClose:         barClose,
+				ReferenceEdge:    p.Trigger,
+				ClosedOnly:       true,
+			}
+			if p.FiredBarEvidence != nil {
+				ev = *p.FiredBarEvidence
+				ev.Passed = true
+			}
+			s.UpsertBarEvidence(ev)
+
+			settledByPullback := func(code string) bool {
+				switch code {
+				case "5m_or_15m_close_below_trigger", "no_new_high_after_rejection":
+					return p.Side == "short"
+				case "5m_or_15m_close_above_trigger", "no_new_low_after_reclaim":
+					return p.Side == "long"
+				case "live_price_in_entry_zone":
+					return hunterV7PriceInsideOriginalEntryZone(c.V7EntryZone, firePrice)
+				default:
+					return false
+				}
+			}
+			remaining := make([]local.V7ConfirmationCheck, 0, len(s.MissingReview))
+			for _, chk := range s.MissingReview {
+				if settledByPullback(chk.Code) {
+					continue
+				}
+				remaining = append(remaining, chk)
+			}
+			s.MissingReview = remaining
+			for i := range s.ContextChecks {
+				if !s.ContextChecks[i].Passed && settledByPullback(s.ContextChecks[i].Code) {
+					evCopy := ev
+					s.ContextChecks[i].Passed = true
+					s.ContextChecks[i].Actual = barClose
+					s.ContextChecks[i].Threshold = p.Trigger
+					s.ContextChecks[i].Evidence = &evCopy
+				}
+			}
+			s.PassedReview = s.PassedHard && len(s.MissingHard) == 0 && len(s.MissingReview) == 0
+			c.V7ConfirmSummary = s
+		}
 	}
 	return c, firePrice
 }
@@ -260,6 +367,14 @@ func (at *AutoTrader) latestSymbolSnapshot(symbol string) *datafetch.SymbolSnaps
 // record): expired, conditional entry disabled, unreadable payload, or a
 // position already open on the side.
 func (at *AutoTrader) restorePendingConditionalEntries(now time.Time) {
+	// U11c N2: always sync owner-scoped detail pins to the actually re-armed set
+	// on every return path (including len(rows) == 0 and every-row-cancelled),
+	// holding at.conditional.mu across snapshot + sync.
+	defer func() {
+		at.conditional.mu.Lock()
+		at.syncPendingDetailPinsLocked()
+		at.conditional.mu.Unlock()
+	}()
 	ds := at.lifecycleStore()
 	if ds == nil {
 		return
@@ -315,7 +430,12 @@ func (at *AutoTrader) restorePendingConditionalEntries(now time.Time) {
 			cancel("a newer pending entry exists for this side")
 			continue
 		}
-		p.ArmedAt = now
+		// F7: restore persisted ArmedAt for pullback entries so pre-restart
+		// re-entry evidence survives; legacy entries without persisted ArmedAt
+		// keep the AUD-C6 restart re-arm timestamp (now).
+		if p.ArmedAt.IsZero() {
+			p.ArmedAt = now
+		}
 		at.conditional.pending[key] = p
 		at.conditional.mu.Unlock()
 		logger.Infof("  ⏳ [HUNTER V7 CONDITIONAL] %s %s pending entry re-armed after restart (trigger %.8f, invalidation %.8f, expires %s)",

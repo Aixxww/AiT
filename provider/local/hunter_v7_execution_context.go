@@ -40,6 +40,9 @@ func buildV7ExecutionTimeframeSummary(tf string, bars []klineBar, price float64)
 		Timeframe:         tf,
 		CandleCount:       len(bars),
 		LastClose:         last.Close,
+		LastOpen:          last.Open,
+		LastHigh:          last.High,
+		LastLow:           last.Low,
 		LastCloseTimeUnix: v7BarCloseTimeUnix(last.OpenTime, last.CloseTime, tf),
 	}
 	if refPrice <= 0 {

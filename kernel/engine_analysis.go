@@ -226,11 +226,18 @@ func GetFullDecisionWithStrategy(ctx *Context, mcpClient mcp.AIClient, engine *S
 // fields, preventing a free-form response from changing the protector plan.
 // #106 / AUD-B5: it runs inside parseFullDecisionResponseWithTiers BEFORE
 // validation, so the RR check sees the backend trigger.
+// HydrateHunterV7DecisionExecutionPlans exposes decision execution-plan
+// hydration (including SelectedHunterV7SignalID normalization) for cross-package
+// tests and integration paths (U11 F1).
+func HydrateHunterV7DecisionExecutionPlans(decisions []Decision, candidates []CandidateCoin) {
+	hydrateHunterV7DecisionExecutionPlans(decisions, candidates)
+}
+
 func hydrateHunterV7DecisionExecutionPlans(decisions []Decision, candidates []CandidateCoin) {
 	byID := make(map[string]CandidateCoin, len(candidates))
 	for _, candidate := range candidates {
-		if candidate.V7SignalID != "" {
-			byID[candidate.V7SignalID] = candidate
+		if id := strings.TrimSpace(candidate.V7SignalID); id != "" {
+			byID[id] = candidate
 		}
 	}
 	for i := range decisions {
@@ -239,7 +246,9 @@ func hydrateHunterV7DecisionExecutionPlans(decisions []Decision, candidates []Ca
 		if decision.Action != "open_long" && decision.Action != "open_short" {
 			continue
 		}
-		candidate, ok := byID[decision.SelectedHunterV7SignalID]
+		selectedID := strings.TrimSpace(decision.SelectedHunterV7SignalID)
+		decision.SelectedHunterV7SignalID = selectedID
+		candidate, ok := byID[selectedID]
 		if !ok {
 			continue
 		}
@@ -250,6 +259,7 @@ func hydrateHunterV7DecisionExecutionPlans(decisions []Decision, candidates []Ca
 		decision.HunterV7DriftReference = candidate.V7DriftReference
 		decision.HunterV7TriggerPrice = candidate.V7TriggerPrice
 		decision.HunterV7ConditionalEntry = candidate.V7ConditionalEntry
+		decision.HunterV7ConditionalSource = candidate.V7ConditionalSource
 		decision.HunterV7InvalidationPrice = candidate.V7Invalidation.Price
 		decision.HunterV7HTFGate = hunterV7HTFGate(candidate)
 		decision.HunterV7TP0Price = candidate.V7TP0Price
@@ -266,8 +276,9 @@ func resetHunterV7ExecutionPlan(decision *Decision) {
 	decision.HunterV7MinStopPct = 0
 	decision.HunterV7MaxTPPct = 0
 	decision.HunterV7MaxDriftPct, decision.HunterV7DriftReference, decision.HunterV7TriggerPrice = 0, "", 0
-	decision.HunterV7ConditionalEntry, decision.HunterV7InvalidationPrice, decision.HunterV7IntentKey = false, 0, ""
+	decision.HunterV7ConditionalEntry, decision.HunterV7ConditionalSource, decision.HunterV7InvalidationPrice, decision.HunterV7IntentKey = false, "", 0, ""
 	decision.HunterV7HTFGate = ""
+	decision.HunterV7RiskSizingMultiplier = 0
 }
 
 const hunterV7DecisionMaxOutputTokens = 1600
@@ -847,6 +858,7 @@ func extractDecisions(response string) ([]Decision, error) {
 func clearBackendOwnedDecisionFields(decisions []Decision) {
 	for i := range decisions {
 		d := &decisions[i]
+		d.SelectedHunterV7SignalID = strings.TrimSpace(d.SelectedHunterV7SignalID)
 		d.HunterV7TP0Price, d.HunterV7TP1Price, d.HunterV7TP2Price = 0, 0, 0
 		d.RejectedAction, d.ValidatorRejection = "", ""
 	}
