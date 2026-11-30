@@ -73,6 +73,31 @@ type DataFetcher struct {
 	// flowing regardless of TopNForDetail ranking.
 	pinnedMu      sync.RWMutex
 	pinnedByOwner map[string][]string
+
+	// U19: the detail symbol set of the most recent single-tier fetch
+	// (post pin merge). The mover tracker excludes these from pinning —
+	// they already receive detail data.
+	detailMu   sync.RWMutex
+	lastDetail []string
+}
+
+// lastDetailSymbols returns the detail set used by the most recent
+// single-tier fetch (nil before the first fetch or in tiered mode).
+func (f *DataFetcher) lastDetailSymbols() []string {
+	if f == nil {
+		return nil
+	}
+	f.detailMu.RLock()
+	defer f.detailMu.RUnlock()
+	out := make([]string, len(f.lastDetail))
+	copy(out, f.lastDetail)
+	return out
+}
+
+func (f *DataFetcher) recordDetailSymbols(symbols []string) {
+	f.detailMu.Lock()
+	defer f.detailMu.Unlock()
+	f.lastDetail = append(f.lastDetail[:0], symbols...)
 }
 
 // SetPinnedDetailSymbols replaces the pinned detail symbol set for owner.
@@ -291,6 +316,7 @@ func (f *DataFetcher) FetchWithOptions(ctx context.Context, opts FetchOptions) (
 	} else {
 		detailSymbols := selectDetailSymbols(f.symbols, bulk.tickers, bulk.premiums, f.cfg.TopNForDetail)
 		detailSymbols = mergePinnedDetailSymbols(detailSymbols, f.symbols, f.pinnedDetailSymbols())
+		f.recordDetailSymbols(detailSymbols)
 		snapshots, detail = f.fetchPerSymbolData(ctx, f.symbols, detailSymbols, bulk.tickers, bulk.premiums, perSymbolPlan{
 			klines:     klineIntervals,
 			slowKlines: opts.SlowKlineIntervals,

@@ -53,6 +53,11 @@ func TestAudit_A1_UniverseSelectionIsDeterministic(t *testing.T) {
 			LowPrice24h:    1,
 			QuoteVolume24h: float64(1_000_000 + i), // distinct volumes; every other ranked field is 0
 			OI:             1_000,
+			// U19: a minimal kline set — without any klines the symbol is
+			// a zero-kline zombie and Step 3 short-circuits it out of the
+			// evaluated universe, which would leave this determinism test
+			// measuring an empty universe.
+			Klines: map[string][]datafetch.Kline{"5m": {{Open: 1, High: 1, Low: 1, Close: 1, Volume: 100}}},
 		}
 	}
 	key := func(u []V7SymbolContext) string {
