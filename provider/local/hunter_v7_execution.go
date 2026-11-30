@@ -17,7 +17,8 @@ func finalizeV7SignalForExecution(sig *V7SignalOutput, ctx *V7SymbolContext, cfg
 
 	quality := V7ExecNearConfirm
 	minRR := cfg.EffectiveMinRR() // #77: the strategy's floor, not a code literal
-	rr, rrOK := v7SignalRiskReward(sig, ctx.CurrentPrice)
+	// U22: the floor comparison is fee-net, under the tracker's OD-2 cost.
+	rr, rrOK := v7SignalRiskRewardFeeNet(sig, ctx.CurrentPrice, cfg.EffectiveFeeNetCostPct())
 	if !rrOK || rr < minRR {
 		quality = V7ExecInvalidRR
 		sig.Status = V7StatusWaitConfirm
@@ -113,7 +114,7 @@ func finalizeV7SignalForExecution(sig *V7SignalOutput, ctx *V7SymbolContext, cfg
 	readiness := CalculateV7ExecutionReadiness(sig, ctx)
 	sig.ExecutionReadiness = &readiness
 	repairV7DisplacementRRTagForExecution(sig, ctx, rr, rrOK, minRR)
-	annotateV7ExecutionSemantics(sig, ctx, rr, rrOK, minRR)
+	annotateV7ExecutionSemantics(sig, ctx, rr, rrOK, minRR, cfg.EffectiveFeeNetCostPct())
 }
 
 func leaderMomentumUpperZoneChaseRisk(sig *V7SignalOutput, ctx *V7SymbolContext) bool {
@@ -216,26 +217,26 @@ func fundingFastTrackThresholds(sig *V7SignalOutput, thresholds V7SetupThreshold
 	return thresholds
 }
 
-func v7SignalRiskReward(sig *V7SignalOutput, price float64) (float64, bool) {
+// v7SignalRewardRisk returns the best actionable reward distance and
+// the risk distance of a signal at price, in price units.
+func v7SignalRewardRisk(sig *V7SignalOutput, price float64) (bestReward, risk float64, ok bool) {
 	if sig == nil || price <= 0 || sig.Invalidation.Price <= 0 || len(sig.Targets) == 0 || sig.Targets[0].Price <= 0 {
-		return 0, false
+		return 0, 0, false
 	}
-	var risk float64
 	if sig.Direction == V7DirShort {
 		risk = sig.Invalidation.Price - price
 	} else {
 		risk = price - sig.Invalidation.Price
 	}
 	if risk <= 0 {
-		return 0, false
+		return 0, 0, false
 	}
 
 	targets := v7ActionableTargetsForExecution(sig, price)
 	if len(targets) == 0 {
 		sig.RiskTags = appendIfMissing(sig.RiskTags, "remote_target_only_context")
-		return 0, false
+		return 0, 0, false
 	}
-	bestReward := 0.0
 	for _, target := range targets {
 		reward := v7TargetReward(sig.Direction, price, target.Price)
 		if reward > bestReward {
@@ -243,9 +244,34 @@ func v7SignalRiskReward(sig *V7SignalOutput, price float64) (float64, bool) {
 		}
 	}
 	if bestReward <= 0 {
+		return 0, 0, false
+	}
+	return bestReward, risk, true
+}
+
+func v7SignalRiskReward(sig *V7SignalOutput, price float64) (float64, bool) {
+	bestReward, risk, ok := v7SignalRewardRisk(sig, price)
+	if !ok {
 		return 0, false
 	}
 	return bestReward / risk, true
+}
+
+// v7SignalRiskRewardFeeNet is the U22 fee-net RR at price, under the
+// OD-2 convention of store.V7FeeNetRRAtTP1: the round-trip cost
+// (costPct * price) is deducted from the reward distance and added to
+// the risk distance. costPct is an explicit input, exactly like the
+// helper's; production callers pass cfg.EffectiveFeeNetCostPct(). When
+// the geometry is computable the value is returned even when the net
+// reward is <= 0 (mirroring the helper), so a floor comparison sees the
+// true negative RR instead of "unknown".
+func v7SignalRiskRewardFeeNet(sig *V7SignalOutput, price float64, costPct float64) (float64, bool) {
+	bestReward, risk, ok := v7SignalRewardRisk(sig, price)
+	if !ok {
+		return 0, false
+	}
+	fee := price * costPct
+	return (bestReward - fee) / (risk + fee), true
 }
 
 func normalizeV7EntryZoneForExecution(sig *V7SignalOutput) {
@@ -362,7 +388,7 @@ func v7ActionableTargetsForExecution(sig *V7SignalOutput, price float64) []V7Tar
 	return targets
 }
 
-func annotateV7ExecutionSemantics(sig *V7SignalOutput, ctx *V7SymbolContext, rr float64, rrOK bool, minRR float64) {
+func annotateV7ExecutionSemantics(sig *V7SignalOutput, ctx *V7SymbolContext, rr float64, rrOK bool, minRR float64, feeNetCostPct float64) {
 	if sig == nil || ctx == nil {
 		return
 	}
@@ -373,7 +399,7 @@ func annotateV7ExecutionSemantics(sig *V7SignalOutput, ctx *V7SymbolContext, rr 
 		sig.ReasonCodes = appendIfMissing(sig.ReasonCodes, string(sig.MarketShape))
 	}
 
-	sig.EntrySignal = inferV7EntrySignal(sig, ctx, rr, rrOK, minRR)
+	sig.EntrySignal = inferV7EntrySignal(sig, ctx, rr, rrOK, minRR, feeNetCostPct)
 	if sig.EntrySignal != "" {
 		sig.ReasonCodes = appendIfMissing(sig.ReasonCodes, string(sig.EntrySignal))
 	}
@@ -404,7 +430,7 @@ func inferV7MarketShape(setup V7SetupType) V7MarketShape {
 	}
 }
 
-func inferV7EntrySignal(sig *V7SignalOutput, ctx *V7SymbolContext, rr float64, rrOK bool, minRR float64) V7EntrySignal {
+func inferV7EntrySignal(sig *V7SignalOutput, ctx *V7SymbolContext, rr float64, rrOK bool, minRR float64, feeNetCostPct float64) V7EntrySignal {
 	if sig.LiquidityScore > 0 && sig.LiquidityScore < 50 {
 		return V7EntrySignalLiquidityBlocked
 	}
@@ -430,7 +456,7 @@ func inferV7EntrySignal(sig *V7SignalOutput, ctx *V7SymbolContext, rr float64, r
 		if v7BreakoutConfirmedForOpen(sig, ctx, rr, rrOK, minRR) {
 			return V7EntrySignalOpenNow
 		}
-		if v7BreakoutTriggerNear(sig, ctx, minRR) {
+		if v7BreakoutTriggerNear(sig, ctx, minRR, feeNetCostPct) {
 			return V7EntrySignalTriggerNear
 		}
 		return V7EntrySignalBreakoutWait
@@ -496,7 +522,7 @@ func hunterV7BreakoutFlowOK(sig *V7SignalOutput, ctx *V7SymbolContext) bool {
 		containsV7String(sig.ReasonCodes, "flow_taker_buy_aggressive")
 }
 
-func v7BreakoutTriggerNear(sig *V7SignalOutput, ctx *V7SymbolContext, minRR float64) bool {
+func v7BreakoutTriggerNear(sig *V7SignalOutput, ctx *V7SymbolContext, minRR float64, feeNetCostPct float64) bool {
 	if sig == nil || ctx == nil || ctx.CurrentPrice <= 0 || sig.EntryZone.Upper <= 0 {
 		return false
 	}
@@ -526,7 +552,8 @@ func v7BreakoutTriggerNear(sig *V7SignalOutput, ctx *V7SymbolContext, minRR floa
 	if ctx.Snapshot != nil && ctx.Snapshot.OIDelta1h < 0 {
 		return false
 	}
-	rr, rrOK := v7SignalRiskReward(sig, ctx.CurrentPrice)
+	// U22: this RR feeds the same floor decision family, so it is fee-net.
+	rr, rrOK := v7SignalRiskRewardFeeNet(sig, ctx.CurrentPrice, feeNetCostPct)
 	return rrOK && rr >= minRR
 }
 

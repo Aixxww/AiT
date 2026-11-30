@@ -26,7 +26,8 @@ func TestDecisionMaxTakeProfitUsesHydratedCap(t *testing.T) {
 }
 
 // Owner decision on U6, end to end through kernel + executor:
-// intraday_scalp_long at RR 1.1 is assembled with the production geometry of
+// intraday_scalp_long at fee-net RR ≈1.06 (gross 1.21; U22: the kernel
+// check is fee-net) is assembled with the production geometry of
 // the trader's own strategy config, the candidate's stamped floor is carried
 // on the decision (as hydrateHunterV7DecisionExecutionPlans does, covered in
 // kernel TestSetupOverrideReachesValidatorAndHydration), and the executor
@@ -42,7 +43,7 @@ func TestExecutorAcceptsSetupOverrideRR(t *testing.T) {
 	sig := local.V7SignalOutput{
 		SignalID: "scalp", Symbol: "SOLUSDT", Direction: local.V7DirLong, SetupType: "intraday_scalp_long", Status: local.V7StatusCandidate,
 		PriceCtx: &local.V7PriceContext{Last: 100}, EntryZone: local.V7PriceZone{Lower: 100, Upper: 100},
-		Invalidation: local.V7InvalidationRule{Price: 98}, Targets: []local.V7Target{{Price: 102.2}}, TP1Price: 102.2,
+		Invalidation: local.V7InvalidationRule{Price: 98}, Targets: []local.V7Target{{Price: 102.42}}, TP1Price: 102.42,
 	}
 	c := kernel.AssembleHunterV7CandidateCoins([]local.V7SignalOutput{sig}, "BOTH", geom)
 	if len(c) != 1 || c[0].V7TierReason == "backend_rr_infeasible" || c[0].V7RequiredRR != 1.0 {
@@ -50,15 +51,15 @@ func TestExecutorAcceptsSetupOverrideRR(t *testing.T) {
 	}
 	mk := func(minRR, maxTP float64) *kernel.Decision {
 		return &kernel.Decision{Symbol: "SOLUSDT", Action: "open_long", Leverage: 5, PositionSizeUSD: 30, Price: 100,
-			StopLoss: 98, TakeProfit: 102.2, Confidence: 80, SelectedHunterV7SignalID: "scalp",
+			StopLoss: 98, TakeProfit: 102.42, Confidence: 80, SelectedHunterV7SignalID: "scalp",
 			HunterV7MinRR: minRR, HunterV7MaxTPPct: maxTP}
 	}
 	d := mk(c[0].V7RequiredRR, c[0].V7RequiredMaxTP)
 	at.repairHunterV7OpenDecision(d, 100, "long")
 	if err := at.validateOpenDecision(d, 100, "long"); err != nil {
-		t.Fatalf("executor must accept the RR 1.1 the kernel accepted: %v", err)
+		t.Fatalf("executor must accept the fee-net RR 1.06 the kernel accepted: %v", err)
 	}
-	if d.TakeProfit != 102.2 || d.StopLoss != 98 {
+	if d.TakeProfit != 102.42 || d.StopLoss != 98 {
 		t.Fatalf("repair must not move a valid plan: tp %v sl %v", d.TakeProfit, d.StopLoss)
 	}
 	if err := at.validateOpenDecision(mk(0, 0), 100, "long"); err == nil {

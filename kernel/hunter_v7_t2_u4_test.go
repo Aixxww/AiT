@@ -32,8 +32,8 @@ func TestBackendCappedRRUsesT2StopFloorForT2Only(t *testing.T) {
 	if r := hunterV7BackendCappedRRWaitReason(stopCoin(local.V7StackT2, 0.3, 0.66), g); r != "backend_rr_infeasible" {
 		t.Fatalf("T2 stop below the floor must be simulated at floor+buffer, got %q", r)
 	}
-	if r := hunterV7BackendCappedRRWaitReason(stopCoin(local.V7StackT2, 0.3, 0.78), g); r != "" {
-		t.Fatalf("T2 0.3%% stop with reward 0.78 (RR 1.3 at 0.6) must pass, got %q", r)
+	if r := hunterV7BackendCappedRRWaitReason(stopCoin(local.V7StackT2, 0.3, 1.08), g); r != "" {
+		t.Fatalf("T2 0.3%% stop with reward 1.08 (fee-net RR 1.24 at the widened 0.6 stop) must pass, got %q", r)
 	}
 	// A configured T2 floor is used as is.
 	g.T2MinSLMovePct = 1.5

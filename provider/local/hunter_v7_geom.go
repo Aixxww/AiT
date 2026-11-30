@@ -32,6 +32,17 @@ func (c V7Config) EffectiveMinRR() float64 {
 	return store.DefaultMinRiskRewardRatio
 }
 
+// EffectiveFeeNetCostPct is the router's OD-2 round-trip cost for fee-net
+// RR checks (U22): the configured value, or the store default when unset
+// — the same fallback store.EffectiveV7OutcomeTags applies, so the
+// router, the kernel gate and the outcome tracker share one cost.
+func (c V7Config) EffectiveFeeNetCostPct() float64 {
+	if c.FeeNetCostPct > 0 {
+		return c.FeeNetCostPct
+	}
+	return store.DefaultV7FeeNetCostPct
+}
+
 // V7ZonePositionPct returns price's RAW position inside the zone as a
 // percentage of the zone span: 0 = lower bound, 100 = upper bound, negative =
 // below the zone, >100 = above it. Inverted bounds are repaired by swapping.

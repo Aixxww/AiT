@@ -50,15 +50,15 @@ func TestCandidateRiskUsesClassProfile(t *testing.T) {
 // The backend RR check follows the class profile (sensitivity check for
 // the golden replay: a profile that differs must change the verdict).
 func TestBackendCappedRRUsesClassProfile(t *testing.T) {
-	coin := stopCoin(local.V7StackT2, 1.0, 1.3) // RR 1.3
+	coin := stopCoin(local.V7StackT2, 1.0, 1.6) // fee-net RR ≈1.26 (gross 1.6)
 	coin.V7SignalClass = store.V7ClassTrigger
 	g := profiledGeometry(nil)
 	if r := hunterV7BackendCappedRRWaitReason(coin, g); r != "" {
-		t.Fatalf("default profile: RR 1.3 passes 1.2, got %q", r)
+		t.Fatalf("default profile: fee-net RR 1.26 passes 1.2, got %q", r)
 	}
 	g = profiledGeometry(map[string]store.V7ClassRiskProfile{store.V7ClassTrigger: {T2: store.V7StackRiskProfile{MinRiskRewardRatio: 1.4}}})
 	if r := hunterV7BackendCappedRRWaitReason(coin, g); r != "backend_rr_infeasible" {
-		t.Fatalf("TRIGGER/t2 floor 1.4 must fail RR 1.3, got %q", r)
+		t.Fatalf("TRIGGER/t2 floor 1.4 must fail fee-net RR 1.26, got %q", r)
 	}
 	coin.V7SignalClass = store.V7ClassImpulse
 	if r := hunterV7BackendCappedRRWaitReason(coin, g); r != "" {
@@ -152,8 +152,9 @@ func setupSig(id, setup string, rewardPct float64) local.V7SignalOutput {
 }
 
 // Owner decision on U6: a per-setup override reaches the validator and the
-// executor, not only the kernel RR check. intraday_scalp_long at RR 1.1
-// passes the kernel check (cap 1.0) and is stamped 1.0, so the validator and
+// executor, not only the kernel RR check. intraday_scalp_long at fee-net
+// RR ≈1.06 (U22: the kernel check is fee-net) passes the kernel check
+// (cap 1.0) and is stamped 1.0, so the validator and
 // (through hydration) the executor use 1.0 instead of the strategy 1.5.
 func TestSetupOverrideReachesValidatorAndHydration(t *testing.T) {
 	g := profiledGeometry(nil) // strategy RR 1.5, stop 2.0, TP cap 4.0
@@ -163,9 +164,9 @@ func TestSetupOverrideReachesValidatorAndHydration(t *testing.T) {
 		"displacement_momentum_long": {MinRRCap: 1.35, MaxTPFloorPct: 12},
 	}}.EffectiveV7SetupGeometryOverrides()
 	sigs := []local.V7SignalOutput{
-		setupSig("SCALP", "intraday_scalp_long", 2.2),       // RR 1.1
-		setupSig("DISP", "displacement_momentum_long", 2.8), // RR 1.4
-		setupSig("LEAD", "leader_momentum_long", 2.2),       // RR 1.1, no override
+		setupSig("SCALP", "intraday_scalp_long", 2.42),      // fee-net RR ≈1.06 (gross 1.21)
+		setupSig("DISP", "displacement_momentum_long", 3.3), // fee-net RR ≈1.47 (gross 1.65)
+		setupSig("LEAD", "leader_momentum_long", 2.2),       // fee-net RR ≈0.95, no override
 	}
 	c := AssembleHunterV7CandidateCoins(sigs, "BOTH", g)
 	if c[0].V7TierReason == "backend_rr_infeasible" || c[0].V7RequiredRR != 1.0 || c[0].V7RequiredMaxTP != 0 {
@@ -181,13 +182,18 @@ func TestSetupOverrideReachesValidatorAndHydration(t *testing.T) {
 	floor := hunterV7DecisionRRFloor(1.5, c)
 	priceMap := map[string]float64{"SCALPUSDT": 100}
 	mk := func(id string) *Decision {
-		return &Decision{Symbol: "SCALPUSDT", Action: "open_long", Leverage: 5, PositionSizeUSD: 100, StopLoss: 98, TakeProfit: 102.2,
+		// Stop 98 / TP 102.42 at price 100: fee-net RR ≈1.06 (gross
+		// 1.21), mirroring the SCALP signal above — above the 1.0
+		// override cap, below the 1.5 strategy floor. (Pre-U22-fix the
+		// decision used TP 102.2, gross RR 1.1; fee-net that is ≈0.95
+		// and no longer clears the cap.)
+		return &Decision{Symbol: "SCALPUSDT", Action: "open_long", Leverage: 5, PositionSizeUSD: 100, StopLoss: 98, TakeProfit: 102.42,
 			Confidence: 80, Reasoning: "t", SelectedHunterV7SignalID: id}
 	}
-	if err := validateDecision(mk("SCALP"), 10000, 20, 10, 10.0, 1.5, nil, priceMap, floor, 0); err != nil {
-		t.Fatalf("validator must accept RR 1.1 for intraday_scalp_long: %v", err)
+	if err := validateDecision(mk("SCALP"), 10000, 20, 10, 10.0, 1.5, nil, priceMap, floor, 0, store.DefaultV7FeeNetCostPct); err != nil {
+		t.Fatalf("validator must accept fee-net RR ≈1.06 for intraday_scalp_long: %v", err)
 	}
-	if err := validateDecision(mk(""), 10000, 20, 10, 10.0, 1.5, nil, priceMap, floor, 0); err == nil {
+	if err := validateDecision(mk(""), 10000, 20, 10, 10.0, 1.5, nil, priceMap, floor, 0, store.DefaultV7FeeNetCostPct); err == nil {
 		t.Fatalf("without the selected signal the strategy floor 1.5 applies")
 	}
 	ds := []Decision{*mk("SCALP"), *mk("DISP")}

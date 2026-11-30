@@ -17,10 +17,14 @@ import (
 // returns REVIEWABLE before the tier rules' own backend RR check. Entry
 // reference 100.5, stop 97 (risk 3.4826%, above the 2% minimum), so the
 // backend RR is reward% / 3.4826; rr sets the target.
+// rrAdmissionCoin builds a candidate whose backend fee-net RR (U22:
+// the live convention, cost = store.DefaultV7FeeNetCostPct) equals rr:
+// target = price * (1 + (rr*(riskPct + feePct) + feePct)/100).
 func rrAdmissionCoin(symbol string, rr float64) CandidateCoin {
 	const price, stop = 100.5, 97.0
 	riskPct := (price - stop) / price * 100
-	target := price * (1 + rr*riskPct/100)
+	feePct := store.DefaultV7FeeNetCostPct * 100
+	target := price * (1 + (rr*(riskPct+feePct)+feePct)/100)
 	return CandidateCoin{
 		Symbol: symbol, Direction: "LONG",
 		V7SignalID: "1|" + symbol + "|LONG|leader_momentum_long", V7SetupType: "leader_momentum_long",
@@ -53,10 +57,10 @@ func TestRRAdmission113_BelowFloorStaysWatch(t *testing.T) {
 	if tier, reason := classifyHunterV7CandidateTierWithGeometry(below, g); tier != "WATCH" || reason != hunterV7RRBelowFloorReason {
 		t.Fatalf("RR 1.19 < 1.2 must stay WATCH rr_below_floor, got %s %s", tier, reason)
 	}
-	for _, rr := range []float64{1.2, 1.5} {
+	for _, rr := range []float64{1.21, 1.5} {
 		at := rrAdmissionCoin("RRATUSDT", rr)
 		if tier, reason := classifyHunterV7CandidateTierWithGeometry(at, g); tier != "REVIEWABLE" || reason != "momentum_late_pullback_reviewable_trailing_entry" {
-			t.Fatalf("RR %.2f >= floor must be unaffected, got %s %s", rr, tier, reason)
+			t.Fatalf("fee-net RR %.2f >= floor must be unaffected, got %s %s", rr, tier, reason)
 		}
 	}
 }

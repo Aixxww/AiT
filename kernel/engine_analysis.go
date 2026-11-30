@@ -167,6 +167,18 @@ func GetFullDecisionWithStrategy(ctx *Context, mcpClient mcp.AIClient, engine *S
 	if strings.EqualFold(engine.GetConfig().CoinSource.SourceType, "hunter_v7") {
 		rrFloor = hunterV7DecisionRRFloor(resolvedMinRR, ctx.CandidateCoins)
 	}
+	// U22 (fix): the decision validator's RR floor binds the fee-net
+	// ratio; resolve the round's OD-2 cost exactly like the execution
+	// geometry does (EffectiveV7OutcomeTags over the strategy's
+	// V7OutcomeTags, nil-safe — an unconfigured strategy resolves to
+	// store.DefaultV7FeeNetCostPct, the outcome tracker's value). The
+	// cost is strategy-level, so one scalar serves the whole round,
+	// threaded like rrFloor and minOpenConfidence.
+	var outcomeTags *store.V7OutcomeTagConfig
+	if cfg := engine.GetConfig(); cfg != nil && cfg.CoinSource.Hunter != nil {
+		outcomeTags = cfg.CoinSource.Hunter.V7OutcomeTags
+	}
+	feeNetCostPct := store.EffectiveV7OutcomeTags(outcomeTags).FeeNetCostPct
 	// #104 / AUD-B2: the prompt-final (B7) tier counts gate
 	// no_reviewable_candidate in the validator.
 	tierCounts := unknownHunterV7TierCounts
@@ -185,6 +197,7 @@ func GetFullDecisionWithStrategy(ctx *Context, mcpClient mcp.AIClient, engine *S
 		priceMap,
 		rrFloor,
 		riskConfig.MinConfidence, // #77: the configured min-open confidence
+		feeNetCostPct,            // U22 (fix): the validator's fee-net RR cost
 		tierCounts,
 		ctx.CandidateCoins, // #106: hydrated before validation
 	)
@@ -571,8 +584,8 @@ func hunterV7PromptFinalTierCounts(final []HunterV7PromptFinalTier) hunterV7Tier
 	return c
 }
 
-func parseFullDecisionResponse(aiResponse string, accountEquity float64, btcEthLeverage, altcoinLeverage int, btcEthPosRatio, altcoinPosRatio float64, hunterScoreMap map[string]HunterScoreInfo, hunterV7Mode bool, priceMap map[string]float64, rrFloor DecisionRRFloor, minOpenConfidence int) (*FullDecision, error) {
-	return parseFullDecisionResponseWithTiers(aiResponse, accountEquity, btcEthLeverage, altcoinLeverage, btcEthPosRatio, altcoinPosRatio, hunterScoreMap, hunterV7Mode, priceMap, rrFloor, minOpenConfidence, unknownHunterV7TierCounts, nil)
+func parseFullDecisionResponse(aiResponse string, accountEquity float64, btcEthLeverage, altcoinLeverage int, btcEthPosRatio, altcoinPosRatio float64, hunterScoreMap map[string]HunterScoreInfo, hunterV7Mode bool, priceMap map[string]float64, rrFloor DecisionRRFloor, minOpenConfidence int, feeNetCostPct float64) (*FullDecision, error) {
+	return parseFullDecisionResponseWithTiers(aiResponse, accountEquity, btcEthLeverage, altcoinLeverage, btcEthPosRatio, altcoinPosRatio, hunterScoreMap, hunterV7Mode, priceMap, rrFloor, minOpenConfidence, feeNetCostPct, unknownHunterV7TierCounts, nil)
 }
 
 // parseFullDecisionResponseWithTiers is parseFullDecisionResponse with the
@@ -581,7 +594,7 @@ func parseFullDecisionResponse(aiResponse string, accountEquity float64, btcEthL
 // (trigger price, conditional entry, ...) is hydrated onto the decisions
 // BEFORE validation, so the RR check measures from the backend trigger
 // (#106 / AUD-B5).
-func parseFullDecisionResponseWithTiers(aiResponse string, accountEquity float64, btcEthLeverage, altcoinLeverage int, btcEthPosRatio, altcoinPosRatio float64, hunterScoreMap map[string]HunterScoreInfo, hunterV7Mode bool, priceMap map[string]float64, rrFloor DecisionRRFloor, minOpenConfidence int, tiers hunterV7TierCounts, candidates []CandidateCoin) (*FullDecision, error) {
+func parseFullDecisionResponseWithTiers(aiResponse string, accountEquity float64, btcEthLeverage, altcoinLeverage int, btcEthPosRatio, altcoinPosRatio float64, hunterScoreMap map[string]HunterScoreInfo, hunterV7Mode bool, priceMap map[string]float64, rrFloor DecisionRRFloor, minOpenConfidence int, feeNetCostPct float64, tiers hunterV7TierCounts, candidates []CandidateCoin) (*FullDecision, error) {
 	cotTrace := extractCoTTrace(aiResponse)
 
 	decisions, err := extractDecisions(aiResponse)
@@ -602,7 +615,7 @@ func parseFullDecisionResponseWithTiers(aiResponse string, accountEquity float64
 	// executes; validation failures are no longer returned as an error, so
 	// they no longer count as AI failures or feed safe mode. Only an
 	// unparseable response (above) is an AI failure.
-	demoteInvalidDecisions(decisions, accountEquity, btcEthLeverage, altcoinLeverage, btcEthPosRatio, altcoinPosRatio, hunterScoreMap, priceMap, rrFloor, hunterV7Mode, minOpenConfidence, tiers)
+	demoteInvalidDecisions(decisions, accountEquity, btcEthLeverage, altcoinLeverage, btcEthPosRatio, altcoinPosRatio, hunterScoreMap, priceMap, rrFloor, hunterV7Mode, minOpenConfidence, feeNetCostPct, tiers)
 	fillMissingDecisionReasoning(decisions, cotTrace)
 
 	return &FullDecision{
@@ -637,10 +650,10 @@ func normalizeHunterV7WaitReasons(decisions []Decision) {
 // demoteInvalidDecisions replaces every decision that fails validation with
 // a wait carrying blocked_reason_code=backend_guard_risk, recording the
 // original action and the validator message. It returns the number demoted.
-func demoteInvalidDecisions(decisions []Decision, accountEquity float64, btcEthLeverage, altcoinLeverage int, btcEthPosRatio, altcoinPosRatio float64, hunterScoreMap map[string]HunterScoreInfo, priceMap map[string]float64, rrFloor DecisionRRFloor, hunterV7Mode bool, minOpenConfidence int, tiers hunterV7TierCounts) int {
+func demoteInvalidDecisions(decisions []Decision, accountEquity float64, btcEthLeverage, altcoinLeverage int, btcEthPosRatio, altcoinPosRatio float64, hunterScoreMap map[string]HunterScoreInfo, priceMap map[string]float64, rrFloor DecisionRRFloor, hunterV7Mode bool, minOpenConfidence int, feeNetCostPct float64, tiers hunterV7TierCounts) int {
 	demoted := 0
 	for i := range decisions {
-		err := validateDecisionForMode(&decisions[i], accountEquity, btcEthLeverage, altcoinLeverage, btcEthPosRatio, altcoinPosRatio, hunterScoreMap, priceMap, rrFloor, minOpenConfidence, hunterV7Mode)
+		err := validateDecisionForMode(&decisions[i], accountEquity, btcEthLeverage, altcoinLeverage, btcEthPosRatio, altcoinPosRatio, hunterScoreMap, priceMap, rrFloor, minOpenConfidence, feeNetCostPct, hunterV7Mode)
 		if err == nil && hunterV7Mode {
 			err = validateHunterV7WaitReason(decisions[i], tiers)
 		}

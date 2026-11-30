@@ -207,9 +207,11 @@ func hasV7MissingConfirmation(checks []V7ConfirmationCheck, code string) bool {
 }
 
 // #108: the confirmation RR gate reads the resolved strategy floor. With
-// MinRiskRewardRatio 2.0 the hard gate is 2.0 (RR 1.8 fails, RR 2.1 passes);
-// unset, it is store.DefaultMinRiskRewardRatio (1.2). The former fixed 1.5
-// review-wait check is gone, so RR between the floor and 1.5 passes review.
+// MinRiskRewardRatio 2.0 the hard gate is 2.0 (fee-net RR 1.43 fails,
+// fee-net RR 2.13 passes); unset, it is store.DefaultMinRiskRewardRatio
+// (1.2). The former fixed 1.5 review-wait check is gone, so RR between
+// the floor and 1.5 passes review. (U22: the gate RR is fee-net —
+// cost 0.15 points on a 1% stop: net = (reward-0.15)/(1+0.15).)
 func TestEvaluateV7ConfirmationsRRGateReadsConfiguredFloor(t *testing.T) {
 	// LONG, price 100, stop 99 (risk 1): the target sets the RR.
 	mk := func(rr float64) *V7SignalOutput {
@@ -241,12 +243,12 @@ func TestEvaluateV7ConfirmationsRRGateReadsConfiguredFloor(t *testing.T) {
 	cfg := DefaultV7Config()
 	cfg.MinRiskRewardRatio = 2.0
 	low := EvaluateV7Confirmations(mk(1.8), ctx, cfg)
-	if c, ok := rrCheck(low); !ok || low.PassedHard || c.Threshold != 2.0 || math.Abs(c.Actual-1.8) > 1e-9 {
-		t.Fatalf("floor 2.0: RR 1.8 must fail the hard gate at 2.0, got %+v", low)
+	if c, ok := rrCheck(low); !ok || low.PassedHard || c.Threshold != 2.0 || math.Abs(c.Actual-1.4347826086956522) > 1e-9 {
+		t.Fatalf("floor 2.0: fee-net RR 1.4348 (gross 1.8) must fail the hard gate at 2.0, got %+v", low)
 	}
-	high := EvaluateV7Confirmations(mk(2.1), ctx, cfg)
+	high := EvaluateV7Confirmations(mk(2.6), ctx, cfg)
 	if _, ok := rrCheck(high); ok || reviewRR(high) {
-		t.Fatalf("floor 2.0: RR 2.1 must pass both RR gates, got %+v", high)
+		t.Fatalf("floor 2.0: fee-net RR 2.13 (gross 2.6) must pass both RR gates, got %+v", high)
 	}
 
 	unset := DefaultV7Config()
@@ -254,8 +256,8 @@ func TestEvaluateV7ConfirmationsRRGateReadsConfiguredFloor(t *testing.T) {
 	if c, ok := rrCheck(EvaluateV7Confirmations(mk(1.1), ctx, unset)); !ok || c.Threshold != store.DefaultMinRiskRewardRatio {
 		t.Fatalf("unset: the hard gate must use the store default %.2f, got %+v ok=%v", store.DefaultMinRiskRewardRatio, c, ok)
 	}
-	mid := EvaluateV7Confirmations(mk(1.3), ctx, unset)
+	mid := EvaluateV7Confirmations(mk(1.6), ctx, unset)
 	if _, ok := rrCheck(mid); ok || !mid.PassedHard || reviewRR(mid) {
-		t.Fatalf("unset: RR 1.3 passes the 1.2 floor and no fixed 1.5 review check remains, got %+v", mid)
+		t.Fatalf("unset: fee-net RR 1.26 (gross 1.6) passes the 1.2 floor and no fixed 1.5 review check remains, got %+v", mid)
 	}
 }

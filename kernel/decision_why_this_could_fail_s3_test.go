@@ -3,13 +3,15 @@ package kernel
 import (
 	"strings"
 	"testing"
+
+	"github.com/Aixxww/AiT/store"
 )
 
 // #111 S3: why_this_could_fail is optional and fail-soft.
 
 func s3Parse(t *testing.T, resp string) []Decision {
 	t.Helper()
-	fd, err := parseFullDecisionResponse(resp, 1000, 20, 20, 10, 10, nil, true, map[string]float64{"XUSDT": 100}, FixedDecisionRRFloor(1.2), 0)
+	fd, err := parseFullDecisionResponse(resp, 1000, 20, 20, 10, 10, nil, true, map[string]float64{"XUSDT": 100}, FixedDecisionRRFloor(1.2), 0, store.DefaultV7FeeNetCostPct)
 	if err != nil {
 		t.Fatalf("parse must not fail: %v\n%s", err, resp)
 	}
@@ -85,7 +87,7 @@ func TestS3WhyThisCouldFailOpensOnlyAndBounded(t *testing.T) {
 	}
 	// A demoted open keeps the value (it was an open as sent).
 	resp = s3Resp(`"thin target"`)
-	resp = strings.Replace(resp, `"take_profit":104`, `"take_profit":100.5`, 1) // RR 0.25: demoted
+	resp = strings.Replace(resp, `"take_profit":104`, `"take_profit":100.5`, 1) // gross RR 0.25 (fee-net ≈0.16): demoted
 	d = s3Parse(t, resp)
 	if d[0].Action != "wait" || d[0].RejectedAction != "open_long" || d[0].WhyThisCouldFail != "thin target" {
 		t.Fatalf("demoted open: %+v", d[0])

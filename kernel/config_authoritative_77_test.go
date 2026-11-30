@@ -41,16 +41,16 @@ func TestKernelConfidenceFloorAndCapFollowConfig(t *testing.T) {
 		return &Decision{Symbol: "XUSDT", Action: "open_long", Leverage: 5, PositionSizeUSD: 100, StopLoss: 98, TakeProfit: 103, Confidence: conf}
 	}
 	prices := map[string]float64{"XUSDT": 100}
-	if err := validateDecision(mk(74), 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(1.2), 75); err == nil {
+	if err := validateDecision(mk(74), 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(1.2), 75, store.DefaultV7FeeNetCostPct); err == nil {
 		t.Fatal("confidence 74 must fail a configured 75 floor")
 	}
-	if err := validateDecision(mk(75), 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(1.2), 75); err != nil {
+	if err := validateDecision(mk(75), 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(1.2), 75, store.DefaultV7FeeNetCostPct); err != nil {
 		t.Fatalf("confidence 75 must pass: %v", err)
 	}
 	// Direction contradiction caps to the configured threshold, not 70.
 	d := mk(90)
 	hunter := map[string]HunterScoreInfo{"XUSDT": {LongScore: 20, ShortScore: 60}}
-	if err := validateDecision(d, 1000, 20, 20, 10, 10, hunter, prices, FixedDecisionRRFloor(1.2), 75); err != nil {
+	if err := validateDecision(d, 1000, 20, 20, 10, 10, hunter, prices, FixedDecisionRRFloor(1.2), 75, store.DefaultV7FeeNetCostPct); err != nil {
 		t.Fatal(err)
 	}
 	if d.Confidence != 75 {
@@ -64,9 +64,11 @@ func TestConfiguredMinRRIsTheBackendFloor(t *testing.T) {
 	if g.MinRR != 1.2 {
 		t.Fatalf("assembly floor %.2f, want the configured 1.2", g.MinRR)
 	}
-	// RR 1.3 (stop 2.5%, capped reward 3.25%) passes the configured 1.2;
-	// before #77 the code floor of 1.5 rejected it as backend_rr_infeasible.
-	coin := rrCoin("", 3.25)
+	// Fee-net RR ≈1.28 (stop 2.0%, reward 2.9%, gross 1.45) passes the
+	// configured 1.2; before #77 the code floor of 1.5 rejected it as
+	// backend_rr_infeasible. (U22: the backend check is fee-net, so the
+	// fixture margin is stated fee-net.)
+	coin := stopCoin("", 2.0, 2.9)
 	if r := hunterV7BackendCappedRRWaitReason(coin, g); r != "" {
 		t.Fatalf("native RR 1.3 under a configured 1.2 floor: %q", r)
 	}

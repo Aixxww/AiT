@@ -199,6 +199,13 @@ func TestHunterV7M3B_LiveStrategyGeometryResolution(t *testing.T) {
 //     V7RRReferencePrice at prompt-final and reprices at recovered sc=37 scan
 //     price 1.1982 -> rawRisk = 1.884% (above T2 MinSL 0.5%), TP2 = 2.076%
 //     (uncapped < 3.5%), raw RR = 1.102 < 1.2.
+//
+// U22 note: the RR values above are the gross figures of the 2026-11-28
+// run, whose live gate was gross. The backend check is now fee-net
+// (cost 0.15 points, the strategy carries no V7OutcomeTags so the
+// tracker default applies): C3 capped RR = 1.037, C14 = 1.020,
+// C39 assembly = 2.478, C39 prompt-final = 0.947. Every verdict below
+// is unchanged (all were infeasible; fee-net only deepens the gap).
 func TestHunterV7M3B_ReproducibleLiveVerdicts(t *testing.T) {
 	g := HunterV7ExecutionGeometryForConfig(aik11LiveStrategyConfig())
 	now := time.Date(2026, 11, 28, 4, 12, 15, 0, time.UTC)
@@ -209,8 +216,8 @@ func TestHunterV7M3B_ReproducibleLiveVerdicts(t *testing.T) {
 		wantRawRisk float64
 		wantRR      float64
 	}{
-		{0, 3.0812, 1.1359}, // C3 ICNTUSDT
-		{1, 3.1350, 1.1164}, // C14 THEUSDT
+		{0, 3.0812, 1.0368}, // C3 ICNTUSDT (fee-net; gross was 1.1359)
+		{1, 3.1350, 1.0198}, // C14 THEUSDT (fee-net; gross was 1.1164)
 	} {
 		c := m3bAllNineCases[tc.idx]
 		coin := c.candidateCoin(0, 0) // falls back to entry_zone_lower
@@ -260,19 +267,23 @@ func TestHunterV7M3B_ReproducibleLiveVerdicts(t *testing.T) {
 	if res.minStopFloorApplied || res.bestTargetCapped {
 		t.Fatalf("C39 BTWUSDT must be RAW_GEOMETRY (neither floor nor cap), got floor=%v cap=%v", res.minStopFloorApplied, res.bestTargetCapped)
 	}
-	if math.Abs(res.rawRiskPct-1.8842) > 0.01 || math.Abs(res.bestRewardPct-2.0761) > 0.01 || math.Abs(res.rr-1.1018) > 0.01 {
-		t.Fatalf("C39 BTWUSDT terms: risk=%.4f%% reward=%.4f%% rr=%.4f", res.rawRiskPct, res.bestRewardPct, res.rr)
+	if math.Abs(res.rawRiskPct-1.8842) > 0.01 || math.Abs(res.bestRewardPct-2.0761) > 0.01 || math.Abs(res.rr-0.9468) > 0.01 {
+		t.Fatalf("C39 BTWUSDT terms: risk=%.4f%% reward=%.4f%% rr=%.4f (fee-net; gross rr was 1.1018)", res.rawRiskPct, res.bestRewardPct, res.rr)
 	}
 	rec := buildHunterV7RRVerdictRecord(promptCoin, g, reason, HunterV7RRVerdictStagePromptFinal, btw.drCycle, now)
 	assertRRVerdictInternallyConsistent(t, rec)
 }
 
 // The remaining 6 native short cases (C19 LISTA, C20 BULLA, C23 BIGTIME,
-// C30 ICNT, C33 LISTA, C41 INIT) pass at every recovered price (P_scan and
-// EntryZone.Lower) under live strategy.json (MaxTP=3.5%). Exact recomputation
-// is UNRECOVERABLE because prompt-final data.CurrentPrice is absent from
-// dr.jsonl/sig.jsonl; however, one epsilon below P_fail = inv/(1 + 3.5/120)
-// every one fails strictly on TP_CAP (with uncapped raw RR > 3.2).
+// C30 ICNT, C33 LISTA, C41 INIT) pass at P_scan under live strategy.json
+// (MaxTP=3.5%). At EntryZone.Lower five of the six still pass fee-net
+// (U22), so for them exact recomputation is UNRECOVERABLE because
+// prompt-final data.CurrentPrice is absent from dr.jsonl/sig.jsonl;
+// C20's fee-net RR at EntryZone.Lower is already below the floor (its
+// rawRisk 2.727% exceeds the fee-net boundary 2.642%), so its verdict
+// no longer needs the prompt-final price. One epsilon below
+// P_fail = inv/(1 + 3.5/120) every one fails strictly on TP_CAP
+// (with uncapped raw RR > 3.2).
 func TestHunterV7M3B_UnrecoverablePromptLivePriceCases(t *testing.T) {
 	liveGeom := HunterV7ExecutionGeometryForConfig(aik11LiveStrategyConfig())
 	defaultGeom := HunterV7ExecutionGeometryForConfig(&store.StrategyConfig{
@@ -288,18 +299,27 @@ func TestHunterV7M3B_UnrecoverablePromptLivePriceCases(t *testing.T) {
 		if r := hunterV7BackendCappedRRWaitReason(c.candidateCoin(c.scanPrice, 0), liveGeom); r != "" {
 			t.Fatalf("C%d %s at P_scan=%.6f unexpectedly failed live geometry: %q", c.drCycle, c.symbol, c.scanPrice, r)
 		}
-		// At recovered EntryZone.Lower: still passes live 3.5% cap -> proves
-		// prompt-final data.CurrentPrice is required to reproduce the failure.
+		// At recovered EntryZone.Lower under the live 3.5% cap: five of
+		// six still pass fee-net -> for them the prompt-final
+		// data.CurrentPrice is still required to reproduce the failure.
+		// C20 BULLA (rawRisk@zlow = 2.727% > the 2.642% fee-net boundary)
+		// already fails there under U22.
 		atZLow := c.candidateCoin(0, 0)
-		if r := hunterV7BackendCappedRRWaitReason(atZLow, liveGeom); r != "" {
-			t.Fatalf("C%d %s at EntryZone.Lower=%.6f unexpectedly failed live 3.5%% geometry: %q", c.drCycle, c.symbol, c.zoneLower, r)
-		}
-		// Cross-check U1 default 3.25% cap at EntryZone.Lower: only C20 BULLA
-		// (rawRisk@zlow = 2.727% > 2.708%) fails at EntryZone.Lower under 3.25%.
-		gotDefault := hunterV7BackendCappedRRWaitReason(atZLow, defaultGeom)
-		wantDefault := ""
+		wantLive := ""
 		if c.drCycle == 20 {
-			wantDefault = "backend_rr_infeasible"
+			wantLive = "backend_rr_infeasible"
+		}
+		if r := hunterV7BackendCappedRRWaitReason(atZLow, liveGeom); r != wantLive {
+			t.Fatalf("C%d %s at EntryZone.Lower=%.6f under live 3.5%% geometry: got %q, want %q", c.drCycle, c.symbol, c.zoneLower, r, wantLive)
+		}
+		// Cross-check U1 default 3.25% cap at EntryZone.Lower, fee-net
+		// (pass boundary rawRisk <= 2.433%): only C33 LISTA (2.417%)
+		// passes; C19/C23 (2.477%), C30 (2.508%), C41 (2.493%) and
+		// C20 (2.727%) all fail. Gross-era only C20 failed (2.708%).
+		gotDefault := hunterV7BackendCappedRRWaitReason(atZLow, defaultGeom)
+		wantDefault := "backend_rr_infeasible"
+		if c.drCycle == 33 {
+			wantDefault = ""
 		}
 		if gotDefault != wantDefault {
 			t.Fatalf("C%d %s at EntryZone.Lower under default 3.25%% cap: got %q, want %q", c.drCycle, c.symbol, gotDefault, wantDefault)
@@ -308,6 +328,9 @@ func TestHunterV7M3B_UnrecoverablePromptLivePriceCases(t *testing.T) {
 		// Conditional TP_CAP cliff: just below P_fail = inv/(1 + 3.5/120),
 		// TP_CAP fails with tp1 already capped at 3.5% (strict '>' keeps tp1 as
 		// best target; uncapped raw RR(tp1) >= 1.66 > 1.2) and minStopFloorApplied == false.
+		// (U22: the fee-net cliff, rawRisk = 2.642%, is crossed before the
+		// gross P_fail, so this point fails under both arithmetics and the
+		// mechanism assertions are unchanged.)
 		pFail := c.invalidation / (1.0 + liveGeom.MaxTPMovePct/(100.0*liveGeom.MinRR))
 		atCliff := c.candidateCoin(pFail*0.9999, 0)
 		res := hunterV7BackendCappedRREval(atCliff, liveGeom, true)
@@ -350,6 +373,14 @@ func TestHunterV7M3B_MinStopFloorNeverBoundAnyCase(t *testing.T) {
 // live run used strategy.json's MaxTPMovePct=3.5% (not U1's default 3.25%):
 // WLFI reached the LLM as EXECUTABLE at live price 0.03494 (rawRisk = 2.902%,
 // which passes 3.5/1.2 = 2.917% with RR=1.206, and would fail 3.25/1.2 = 2.708%).
+//
+// U22 supersedes the gross-era reading of this fixture: fee-net, the
+// verbatim C17 coin fails BOTH caps (live 3.5%: (3.5-0.15)/(2.902+0.15)
+// = 1.098 < 1.2; default 3.25%: 1.016 < 1.2) — under the live convention
+// it would not have reached the LLM. The cap discrimination the test
+// exists for is preserved with a synthetic WLFI-shaped coin at
+// rawRisk 2.55%, between the two fee-net boundaries (3.5% cap passes
+// rawRisk <= 2.642%; 3.25% cap passes rawRisk <= 2.433%).
 func TestHunterV7M3B_EmpiricalLiveTPCap_C17WLFI(t *testing.T) {
 	liveGeom := HunterV7ExecutionGeometryForConfig(aik11LiveStrategyConfig())
 	defaultGeom := HunterV7ExecutionGeometryForConfig(&store.StrategyConfig{
@@ -366,10 +397,22 @@ func TestHunterV7M3B_EmpiricalLiveTPCap_C17WLFI(t *testing.T) {
 		V7PriceContext: &local.V7PriceContext{Last: 0.03494}, // quoted verbatim in dr.jsonl C17
 		V7Targets:      []local.V7Target{{Price: 0.0320}, {Price: 0.0300}},
 	}
-	if r := hunterV7BackendCappedRRWaitReason(wlfi, liveGeom); r != "" {
-		t.Fatalf("C17 WLFI must pass live 3.5%% cap, got %q", r)
+	if r := hunterV7BackendCappedRRWaitReason(wlfi, liveGeom); r != "backend_rr_infeasible" {
+		t.Fatalf("C17 WLFI fee-net must fail live 3.5%% cap (net RR 1.098 < 1.2), got %q", r)
 	}
 	if r := hunterV7BackendCappedRRWaitReason(wlfi, defaultGeom); r != "backend_rr_infeasible" {
-		t.Fatalf("C17 WLFI must fail default 3.25%% cap, got %q", r)
+		t.Fatalf("C17 WLFI fee-net must fail default 3.25%% cap (net RR 1.016 < 1.2), got %q", r)
+	}
+	// Cap discrimination under U22 arithmetic: same shape at rawRisk
+	// 2.55% (price = inv/1.0255) passes the live 3.5% cap fee-net
+	// (net RR = 3.35/2.70 = 1.241) and fails the default 3.25% cap
+	// (net RR = 3.10/2.70 = 1.148).
+	synth := wlfi
+	synth.V7PriceContext = &local.V7PriceContext{Last: 0.035954 / 1.0255}
+	if r := hunterV7BackendCappedRRWaitReason(synth, liveGeom); r != "" {
+		t.Fatalf("synthetic WLFI at rawRisk 2.55%% must pass live 3.5%% cap fee-net, got %q", r)
+	}
+	if r := hunterV7BackendCappedRRWaitReason(synth, defaultGeom); r != "backend_rr_infeasible" {
+		t.Fatalf("synthetic WLFI at rawRisk 2.55%% must fail default 3.25%% cap fee-net, got %q", r)
 	}
 }

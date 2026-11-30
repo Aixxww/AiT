@@ -938,6 +938,14 @@ type HunterV7ExecutionGeometry struct {
 	// independently of ConditionalClasses so ladder rebound pullback eligibility
 	// never widens classes=[TRIGGER].
 	ConditionalEntryEnabled bool
+	// FeeNetCostPct is the strategy's effective OD-2 round-trip cost
+	// (fraction of entry) for the fee-net RR evaluation (U22), resolved
+	// from CoinSource.Hunter.V7OutcomeTags via
+	// store.EffectiveV7OutcomeTags — the same value the outcome tracker
+	// uses. 0 = unset: the RR eval falls back to
+	// store.DefaultV7FeeNetCostPct, the same fallback
+	// EffectiveV7OutcomeTags applies.
+	FeeNetCostPct float64
 	// ConditionalClasses are the signal classes that may enter on the
 	// trigger cross (U9; empty = conditional entry off).
 	ConditionalClasses map[string]bool
@@ -1103,7 +1111,7 @@ func hunterV7TierRulesEval(coin CandidateCoin, geometry HunterV7ExecutionGeometr
 		return "REJECTED", "invalid_rr"
 	}
 	for _, tag := range coin.V7RiskTags {
-		if hunterV7StaleDisplacementRRTagMaskedByLiquidity(coin, tag, geometry.MinRR) {
+		if hunterV7StaleDisplacementRRTagMaskedByLiquidity(coin, tag, geometry.MinRR, hunterV7GeometryFeeNetCostPct(geometry)) {
 			continue
 		}
 		if action, ok := local.HunterV7TagLLMAction(tag); ok && action == local.V7TagActionRejectOnly {
@@ -1224,7 +1232,7 @@ func hunterV7TierRulesEval(coin CandidateCoin, geometry HunterV7ExecutionGeometr
 	if ok, reason := hunterV7ExecutableCandidateReason(coin); ok {
 		return "EXECUTABLE", reason
 	}
-	if ok, reason := hunterV7ReviewableCandidateReason(coin, geometry.MinRR); ok {
+	if ok, reason := hunterV7ReviewableCandidateReason(coin, geometry.MinRR, hunterV7GeometryFeeNetCostPct(geometry)); ok {
 		return "REVIEWABLE", reason
 	}
 	// Fallback: confirmed breakout + aggressive taker → force REVIEWABLE for any setup type
@@ -1704,14 +1712,14 @@ func ClassifyHunterV7CandidateTierForRuntime(coin CandidateCoin, geometry Hunter
 	return classifyHunterV7CandidateTierWithGeometry(coin, geometry)
 }
 
-func hunterV7StaleDisplacementRRTagMaskedByLiquidity(coin CandidateCoin, tag string, minRR float64) bool {
+func hunterV7StaleDisplacementRRTagMaskedByLiquidity(coin CandidateCoin, tag string, minRR float64, feeNetCostPct float64) bool {
 	if tag != "displacement_rr_insufficient" || coin.V7SetupType != "displacement_momentum_long" {
 		return false
 	}
 	if coin.V7LiquidityScore <= 0 || coin.V7LiquidityScore >= 50 {
 		return false
 	}
-	rr, ok := hunterV7FinalConfirmationRR(coin)
+	rr, ok := hunterV7FinalConfirmationRR(coin, feeNetCostPct)
 	return ok && rr >= minRR
 }
 
@@ -1748,7 +1756,14 @@ func hunterV7StopTightenedNeedsReview(coin CandidateCoin) bool {
 	return true
 }
 
-func hunterV7FinalConfirmationRR(coin CandidateCoin) (float64, bool) {
+// hunterV7FinalConfirmationRR is the candidate's confirmation RR: the
+// router's confirmation-summary RR when present (fee-net since U22 via
+// provider/local), else a fallback recomputation from the reference
+// price, invalidation and targets. The fallback applies the same U22
+// fee-net transform as hunterV7BackendCappedRREval when feeNetCostPct
+// > 0 (callers pass hunterV7GeometryFeeNetCostPct(geometry), i.e. the
+// already-resolved effective cost); 0 keeps the price-only value.
+func hunterV7FinalConfirmationRR(coin CandidateCoin, feeNetCostPct float64) (float64, bool) {
 	if coin.V7ConfirmSummary != nil && coin.V7ConfirmSummary.RR > 0 {
 		return coin.V7ConfirmSummary.RR, true
 	}
@@ -1776,6 +1791,10 @@ func hunterV7FinalConfirmationRR(coin CandidateCoin) (float64, bool) {
 		return 0, false
 	}
 	riskPct := risk / price * 100
+	if feeNetCostPct > 0 {
+		feePct := feeNetCostPct * 100
+		return (bestReward - feePct) / (riskPct + feePct), true
+	}
 	return bestReward / riskPct, true
 }
 
@@ -1826,7 +1845,7 @@ func hunterV7NearConfirmExecutableReason(coin CandidateCoin) (bool, string) {
 	return false, ""
 }
 
-func hunterV7ReviewableCandidateReason(coin CandidateCoin, minRR float64) (bool, string) {
+func hunterV7ReviewableCandidateReason(coin CandidateCoin, minRR float64, feeNetCostPct float64) (bool, string) {
 	if coin.V7RiskScore >= 65 || hunterV7DangerRiskTagBlocksOpenReview(coin) {
 		return false, ""
 	}
@@ -1860,7 +1879,7 @@ func hunterV7ReviewableCandidateReason(coin CandidateCoin, minRR float64) (bool,
 		hunterV7TakerBuyAligned(coin) {
 		return true, "breakout_trigger_near_reviewable"
 	}
-	if hunterV7BreakoutTriggerNearFlowReviewable(coin, minRR) {
+	if hunterV7BreakoutTriggerNearFlowReviewable(coin, minRR, feeNetCostPct) {
 		return true, "breakout_trigger_near_flow_reviewable"
 	}
 	if spec, ok := hunterV7SetupTierSpecs[coin.V7SetupType]; ok {
@@ -3949,7 +3968,7 @@ func hunterV7EntryZonePositionPct(coin CandidateCoin) (float64, bool) {
 	return local.V7ZonePositionPctClamped(coin.V7EntryZone, coin.V7PriceContext.Last)
 }
 
-func hunterV7BreakoutTriggerNearFlowReviewable(coin CandidateCoin, minRR float64) bool {
+func hunterV7BreakoutTriggerNearFlowReviewable(coin CandidateCoin, minRR float64, feeNetCostPct float64) bool {
 	if coin.V7EntrySignal != "entry_trigger_near" {
 		return false
 	}
@@ -3971,7 +3990,7 @@ func hunterV7BreakoutTriggerNearFlowReviewable(coin CandidateCoin, minRR float64
 	if coin.V7DerivativesCtx != nil && coin.V7DerivativesCtx.OIChange1h < 0 {
 		return false
 	}
-	rr, ok := hunterV7FinalConfirmationRR(coin)
+	rr, ok := hunterV7FinalConfirmationRR(coin, feeNetCostPct)
 	return ok && rr >= minRR
 }
 

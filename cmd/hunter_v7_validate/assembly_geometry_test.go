@@ -33,12 +33,13 @@ func TestAssemblyGeometryEqualsPromptGeometry(t *testing.T) {
 	}
 }
 
-// t2RRSignal is a TRIGGERED T2 LONG whose best target gives RR 1.25 from
-// the entry-zone top (the T2 RR reference): entry 100, stop 98, TP1 102.45,
-// TP2 102.5 (both inside the TP cap, so the backend check sees RR 1.25).
+// t2RRSignal is a TRIGGERED T2 LONG whose best target gives fee-net
+// RR ≈1.28 from the entry-zone top (the T2 RR reference): entry 100,
+// stop 98, TP1 102.85, TP2 102.9 (both inside the TP cap, so the backend
+// check sees fee-net RR 1.28; gross 1.45). (U22: margins stated fee-net.)
 func t2RRSignal() local.V7SignalOutput {
 	return (&local.V7T2Signal{Symbol: "AUSDT", Direction: "LONG", SetupType: "ignition_early_long", Status: "WATCH", Score: 70,
-		Trigger: 100, Entry: 100, Stop: 98, Target1: 102.45, Target2: 102.5}).ToV7SignalOutputWithLifecycle("", "TRIGGERED")
+		Trigger: 100, Entry: 100, Stop: 98, Target1: 102.85, Target2: 102.9}).ToV7SignalOutputWithLifecycle("", "TRIGGERED")
 }
 
 func assembledReason(t *testing.T, cfg *store.StrategyConfig) string {
@@ -51,18 +52,18 @@ func assembledReason(t *testing.T, cfg *store.StrategyConfig) string {
 }
 
 // The assembled tier decision (backend RR check) follows the carried
-// floors: RR 1.25 passes the default T2 floor 1.2 and fails a stored 1.3.
+// floors: fee-net RR 1.28 passes the default T2 floor 1.2 and fails a stored 1.3.
 func TestAssembledTierFollowsCarriedT2Floor(t *testing.T) {
 	base := store.GetDefaultStrategyConfig("en")
 	base.CoinSource.SourceType = "hunter_v7"
 	base.CoinSource.Hunter = &store.HunterConfig{V7T2Enabled: true}
 	if r := assembledReason(t, &base); r == "backend_rr_infeasible" {
-		t.Fatalf("T2 floor 1.2: RR 1.25 must pass, got %s", r)
+		t.Fatalf("T2 floor 1.2: fee-net RR 1.28 must pass, got %s", r)
 	}
 	strict := base
 	strict.RiskControl.T2MinRiskRewardRatio = 1.3
 	if r := assembledReason(t, &strict); r != "backend_rr_infeasible" {
-		t.Fatalf("stored T2 floor 1.3: RR 1.25 must fail the assembly RR check, got %s", r)
+		t.Fatalf("stored T2 floor 1.3: fee-net RR 1.28 must fail the assembly RR check, got %s", r)
 	}
 	// The prompt-final tier agrees: same geometry, same verdict.
 	pc := promptStrategyConfig(1, &strict)

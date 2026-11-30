@@ -35,20 +35,20 @@ type HunterScoreInfo struct {
 	Direction  string
 }
 
-func validateDecisions(decisions []Decision, accountEquity float64, btcEthLeverage, altcoinLeverage int, btcEthPosRatio, altcoinPosRatio float64, hunterScoreMap map[string]HunterScoreInfo, priceMap map[string]float64, rrFloor DecisionRRFloor, minOpenConfidence int) error {
+func validateDecisions(decisions []Decision, accountEquity float64, btcEthLeverage, altcoinLeverage int, btcEthPosRatio, altcoinPosRatio float64, hunterScoreMap map[string]HunterScoreInfo, priceMap map[string]float64, rrFloor DecisionRRFloor, minOpenConfidence int, feeNetCostPct float64) error {
 	for i := range decisions {
-		if err := validateDecision(&decisions[i], accountEquity, btcEthLeverage, altcoinLeverage, btcEthPosRatio, altcoinPosRatio, hunterScoreMap, priceMap, rrFloor, minOpenConfidence); err != nil {
+		if err := validateDecision(&decisions[i], accountEquity, btcEthLeverage, altcoinLeverage, btcEthPosRatio, altcoinPosRatio, hunterScoreMap, priceMap, rrFloor, minOpenConfidence, feeNetCostPct); err != nil {
 			return fmt.Errorf("decision #%d validation failed: %w", i+1, err)
 		}
 	}
 	return nil
 }
 
-func validateDecision(d *Decision, accountEquity float64, btcEthLeverage, altcoinLeverage int, btcEthPosRatio, altcoinPosRatio float64, hunterScoreMap map[string]HunterScoreInfo, priceMap map[string]float64, rrFloor DecisionRRFloor, minOpenConfidence int) error {
-	return validateDecisionForMode(d, accountEquity, btcEthLeverage, altcoinLeverage, btcEthPosRatio, altcoinPosRatio, hunterScoreMap, priceMap, rrFloor, minOpenConfidence, true)
+func validateDecision(d *Decision, accountEquity float64, btcEthLeverage, altcoinLeverage int, btcEthPosRatio, altcoinPosRatio float64, hunterScoreMap map[string]HunterScoreInfo, priceMap map[string]float64, rrFloor DecisionRRFloor, minOpenConfidence int, feeNetCostPct float64) error {
+	return validateDecisionForMode(d, accountEquity, btcEthLeverage, altcoinLeverage, btcEthPosRatio, altcoinPosRatio, hunterScoreMap, priceMap, rrFloor, minOpenConfidence, feeNetCostPct, true)
 }
 
-func validateDecisionForMode(d *Decision, accountEquity float64, btcEthLeverage, altcoinLeverage int, btcEthPosRatio, altcoinPosRatio float64, hunterScoreMap map[string]HunterScoreInfo, priceMap map[string]float64, rrFloor DecisionRRFloor, minOpenConfidence int, allowU12LLMTrigger bool) error {
+func validateDecisionForMode(d *Decision, accountEquity float64, btcEthLeverage, altcoinLeverage int, btcEthPosRatio, altcoinPosRatio float64, hunterScoreMap map[string]HunterScoreInfo, priceMap map[string]float64, rrFloor DecisionRRFloor, minOpenConfidence int, feeNetCostPct float64, allowU12LLMTrigger bool) error {
 	validActions := map[string]bool{
 		"open_long":   true,
 		"open_short":  true,
@@ -127,20 +127,26 @@ func validateDecisionForMode(d *Decision, accountEquity float64, btcEthLeverage,
 			return fmt.Errorf("risk/reward check has no real entry price for %s (no backend conditional trigger, no market price)", d.Symbol)
 		}
 
-		var riskPercent, rewardPercent, riskRewardRatio float64
+		// U22 (fix): the floor binds the FEE-NET ratio, in the OD-2
+		// convention of store.V7FeeNetRRAtTP1 — the same conversion the
+		// backend RR eval applies. feeNetCostPct is the strategy's
+		// effective round-trip cost (fraction of entry), resolved by the
+		// caller exactly like the execution geometry's; an unset value
+		// resolves to the store default, mirroring
+		// hunterV7GeometryFeeNetCostPct.
+		effectiveFeeNetCostPct := feeNetCostPct
+		if effectiveFeeNetCostPct <= 0 {
+			effectiveFeeNetCostPct = store.DefaultV7FeeNetCostPct
+		}
+		var riskPercent, rewardPercent float64
 		if d.Action == "open_long" {
 			riskPercent = (entryPrice - d.StopLoss) / entryPrice * 100
 			rewardPercent = (d.TakeProfit - entryPrice) / entryPrice * 100
-			if riskPercent > 0 {
-				riskRewardRatio = rewardPercent / riskPercent
-			}
 		} else {
 			riskPercent = (d.StopLoss - entryPrice) / entryPrice * 100
 			rewardPercent = (entryPrice - d.TakeProfit) / entryPrice * 100
-			if riskPercent > 0 {
-				riskRewardRatio = rewardPercent / riskPercent
-			}
 		}
+		riskRewardRatio := decisionFeeNetRiskReward(riskPercent, rewardPercent, effectiveFeeNetCostPct)
 
 		// F07/D1: the RR floor comes from strategy config
 		// (RiskControl.MinRiskRewardRatio). When the strategy leaves it unset
@@ -156,7 +162,7 @@ func validateDecisionForMode(d *Decision, accountEquity float64, btcEthLeverage,
 			requiredRR = store.DefaultMinRiskRewardRatio
 		}
 		if riskRewardRatio < requiredRR {
-			return fmt.Errorf("risk/reward ratio too low (%.2f:1), must be ≥%.2f:1 [risk: %.2f%% reward: %.2f%%] [stop loss: %.2f take profit: %.2f]",
+			return fmt.Errorf("fee-net risk/reward ratio too low (%.2f:1), must be ≥%.2f:1 [risk: %.2f%% reward: %.2f%%] [stop loss: %.2f take profit: %.2f]",
 				riskRewardRatio, requiredRR, riskPercent, rewardPercent, d.StopLoss, d.TakeProfit)
 		}
 
@@ -228,6 +234,23 @@ func validateDecisionForMode(d *Decision, accountEquity float64, btcEthLeverage,
 	}
 
 	return nil
+}
+
+// decisionFeeNetRiskReward converts the decision validator's gross
+// price-distance percents into the OD-2 fee-net RR (U22): the round-trip
+// cost, expressed in percentage points of the entry price, is deducted
+// from the reward distance and added to the risk distance. Divided
+// through by the entry price this is exactly store.V7FeeNetRRAtTP1's
+// arithmetic — (|tp−e| − e·cost) / (|e−stop| + e·cost) — so the decision
+// validator, the backend RR eval and the outcome tracker all bind the
+// same number (unit-tested to 1e-9). A non-positive risk distance yields
+// 0, as the pre-U22 gross computation did.
+func decisionFeeNetRiskReward(riskPercent, rewardPercent, feeNetCostPct float64) float64 {
+	if riskPercent <= 0 {
+		return 0
+	}
+	feePctPoints := feeNetCostPct * 100
+	return (rewardPercent - feePctPoints) / (riskPercent + feePctPoints)
 }
 
 // decisionRREntryPrice is the entry price the kernel RR check measures from

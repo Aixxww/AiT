@@ -33,10 +33,11 @@ func TestT2RRReferencePriceIsTheZoneEdge(t *testing.T) {
 	}
 }
 
-// rrRefSignal: LONG zone 99-100, stop 97.5, TP1 103.25. From the zone top
-// (the old fallback) RR = 3.25/2.5 = 1.3, which passes the 1.2 T2 floor.
-// From a scan price of 101 (above the zone) RR = 2.25/3.5 = 0.64, which
-// would fail it.
+// rrRefSignal: LONG zone 99-100, stop 97.5, TP1 103.6. From the zone top
+// (the old fallback) fee-net RR = (3.6-0.15)/(2.5+0.15) ≈ 1.30 (gross 1.44),
+// which passes the 1.2 T2 floor. From a scan price of 101 (above the zone)
+// fee-net RR = (2.6-0.15)/(3.5+0.15) ≈ 0.67, which would fail it.
+// (U22: margins stated fee-net.)
 func rrRefSignal(stack string, last float64) local.V7SignalOutput {
 	return local.V7SignalOutput{
 		Symbol:         "AUSDT",
@@ -48,8 +49,8 @@ func rrRefSignal(stack string, last float64) local.V7SignalOutput {
 		EntryMode:      local.V7EntryImmediate,
 		EntryZone:      local.V7PriceZone{Lower: 99, Upper: 100},
 		Invalidation:   local.V7InvalidationRule{Price: 97.5},
-		Targets:        []local.V7Target{{Price: 103.25}},
-		TP1Price:       103.25,
+		Targets:        []local.V7Target{{Price: 103.6}},
+		TP1Price:       103.6,
 		PriceCtx:       &local.V7PriceContext{Last: last},
 	}
 }
@@ -78,7 +79,7 @@ func TestT2AssemblyRRIgnoresScanPrice(t *testing.T) {
 		t.Fatalf("reference %v stop %v/%v", hunterV7ReferencePrice(scan), hunterV7StopDistancePct(scan), hunterV7StopDistancePct(zero))
 	}
 	if r := hunterV7BackendCappedRRWaitReason(scan, g); r != "" {
-		t.Fatalf("T2 RR from the zone top is 1.3 and must pass, got %q", r)
+		t.Fatalf("T2 fee-net RR from the zone top is ≈1.30 and must pass, got %q", r)
 	}
 	if scan.V7ExecutionTier != zero.V7ExecutionTier || scan.V7TierReason != zero.V7TierReason {
 		t.Fatalf("tier moved with Last: %s/%s vs %s/%s", scan.V7ExecutionTier, scan.V7TierReason, zero.V7ExecutionTier, zero.V7TierReason)

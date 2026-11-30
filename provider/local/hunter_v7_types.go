@@ -683,7 +683,14 @@ type V7AttributionSummary struct {
 type V7Config struct {
 	MaxOutput int `json:"max_output"`
 	// MinRiskRewardRatio is the strategy's RR floor (#77); 0 = store default.
-	MinRiskRewardRatio     float64                      `json:"min_risk_reward_ratio,omitempty"`
+	MinRiskRewardRatio float64 `json:"min_risk_reward_ratio,omitempty"`
+	// FeeNetCostPct is the strategy's effective OD-2 round-trip cost
+	// (fraction of entry) for fee-net RR checks (U22), set by the kernel
+	// from CoinSource.Hunter.V7OutcomeTags via
+	// store.EffectiveV7OutcomeTags — the same value the outcome tracker
+	// uses. 0 = unset; EffectiveFeeNetCostPct falls back to
+	// store.DefaultV7FeeNetCostPct.
+	FeeNetCostPct          float64                      `json:"fee_net_cost_pct,omitempty"`
 	MinOutput              int                          `json:"min_output"`
 	WatchOutput            int                          `json:"watch_output"`
 	MinAIPriority          float64                      `json:"min_ai_priority"`

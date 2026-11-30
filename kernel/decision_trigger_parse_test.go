@@ -33,7 +33,7 @@ func TestKernelDecisionWaitTriggerCoercion_C12_C37(t *testing.T) {
 	var fd12 *FullDecision
 	var err error
 	logs12, delta12 := captureKernelLogs(t, func() {
-		fd12, err = parseFullDecisionResponse(c12LiveWaitResponse, 121.78, 20, 20, 10, 10, nil, true, nil, FixedDecisionRRFloor(1.2), 0)
+		fd12, err = parseFullDecisionResponse(c12LiveWaitResponse, 121.78, 20, 20, 10, 10, nil, true, nil, FixedDecisionRRFloor(1.2), 0, store.DefaultV7FeeNetCostPct)
 	})
 	if err != nil {
 		t.Fatalf("C12 parseFullDecisionResponse failed: %v", err)
@@ -55,7 +55,7 @@ func TestKernelDecisionWaitTriggerCoercion_C12_C37(t *testing.T) {
 
 	var fd37 *FullDecision
 	logs37, delta37 := captureKernelLogs(t, func() {
-		fd37, err = parseFullDecisionResponse(c37LiveWaitResponse, 121.78, 20, 20, 10, 10, nil, true, nil, FixedDecisionRRFloor(1.2), 0)
+		fd37, err = parseFullDecisionResponse(c37LiveWaitResponse, 121.78, 20, 20, 10, 10, nil, true, nil, FixedDecisionRRFloor(1.2), 0, store.DefaultV7FeeNetCostPct)
 	})
 	if err != nil {
 		t.Fatalf("C37 parseFullDecisionResponse failed: %v", err)
@@ -197,7 +197,7 @@ func TestKernelDecisionWaitNonTriggerAndGarbageFailClosed(t *testing.T) {
 
 	// (d) Wait with garbage blocked_reason_code still fails hunter_v7 validation.
 	garbageCodeResp := `<decision>[{"symbol":"LTCUSDT","action":"wait","blocked_reason_code":"garbage_not_in_enum","trigger":{"trigger_price":44.61,"required_close":44.62}}]</decision>`
-	fd, err := parseFullDecisionResponse(garbageCodeResp, 121.78, 20, 20, 10, 10, nil, true, nil, FixedDecisionRRFloor(1.2), 0)
+	fd, err := parseFullDecisionResponse(garbageCodeResp, 121.78, 20, 20, 10, 10, nil, true, nil, FixedDecisionRRFloor(1.2), 0, store.DefaultV7FeeNetCostPct)
 	if err != nil {
 		t.Fatalf("parseFullDecisionResponse unexpected error: %v", err)
 	}

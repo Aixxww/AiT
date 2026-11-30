@@ -299,8 +299,9 @@ func TestU12_U8Interplay_OpenMalformedTriggerRemainsFailClosed(t *testing.T) {
 // U12b F2 regression test: runs a non-stamped U12 conditional open end-to-end
 // through parseFullDecisionResponseWithTiers (not just hand-constructed
 // Decisions into runGuardedDecision) using the review's exact PONSUSDT fixture
-// (live 99.1, trigger 100.0, SL 103.0, TP 95.0 -> RR 1.67 at trigger vs 1.051
-// at live with 1.2 floor) and asserts it is NOT demoted, while keeping
+// (live 99.1, trigger 100.0, SL 103.0, TP 95.0 -> gross RR 1.67 at trigger
+// vs 1.051 at live, fee-net ≈1.54 vs ≈0.98, with 1.2 floor) and asserts it
+// is NOT demoted, while keeping
 // trigger-less opens, stamped #162/U11 candidates, bare AUD-B5 triggers, and
 // non-Hunter-v7 mode unchanged.
 func TestU12b_F2_KernelParseRREntryPriceUsesTriggerForU12ConditionalOpens(t *testing.T) {
@@ -322,21 +323,21 @@ func TestU12b_F2_KernelParseRREntryPriceUsesTriggerForU12ConditionalOpens(t *tes
 	prices := map[string]float64{"PONSUSDT": 99.1}
 	fd, err := parseFullDecisionResponseWithTiers(
 		ponsResp, 1000, 20, 20, 10, 10, nil, true, prices,
-		FixedDecisionRRFloor(1.2), 60, unknownHunterV7TierCounts, []CandidateCoin{ponsCand},
+		FixedDecisionRRFloor(1.2), 60, store.DefaultV7FeeNetCostPct, unknownHunterV7TierCounts, []CandidateCoin{ponsCand},
 	)
 	if err != nil || len(fd.Decisions) != 1 {
 		t.Fatalf("parse PONSUSDT U12 open failed: err=%v fd=%+v", err, fd)
 	}
 	got := fd.Decisions[0]
 	if got.Action != "open_short" || got.ValidatorRejection != "" || got.BlockedReasonCode != "" {
-		t.Fatalf("PONSUSDT U12 open (RR=1.67 at trigger 100.0 vs 1.051 at live 99.1) must NOT be demoted, got %+v", got)
+		t.Fatalf("PONSUSDT U12 open (fee-net RR ≈1.54 at trigger 100.0 vs ≈0.98 at live 99.1; gross 1.67 / 1.051) must NOT be demoted, got %+v", got)
 	}
 	if got.Trigger == nil || got.Trigger.TriggerPrice != 100.0 || got.HunterV7ConditionalEntry {
 		t.Fatalf("unexpected hydrated PONSUSDT U12 decision: %+v", got)
 	}
 
 	// Situation (a) LONG breakout where stop_loss sits above livePrice (live RR=0)
-	// but trigger RR = (105.0 - 102.0)/(102.0 - 100.4) = 1.875 >= 1.2.
+	// but trigger gross RR = (105.0 - 102.0)/(102.0 - 100.4) = 1.875 (fee-net ≈1.62) >= 1.2.
 	longCand := CandidateCoin{
 		Symbol:             "BRKUSDT",
 		Direction:          "LONG",
@@ -352,23 +353,23 @@ func TestU12b_F2_KernelParseRREntryPriceUsesTriggerForU12ConditionalOpens(t *tes
 		`"trigger":{"trigger_price":102.0,"required_close":"5m_or_15m_close_above_trigger","expires_in_bars":6,"action_if_triggered":"open_long"}}]</decision>`
 	fdLong, err := parseFullDecisionResponseWithTiers(
 		longResp, 1000, 20, 20, 10, 10, nil, true, map[string]float64{"BRKUSDT": 100.2},
-		FixedDecisionRRFloor(1.2), 60, unknownHunterV7TierCounts, []CandidateCoin{longCand},
+		FixedDecisionRRFloor(1.2), 60, store.DefaultV7FeeNetCostPct, unknownHunterV7TierCounts, []CandidateCoin{longCand},
 	)
 	if err != nil || len(fdLong.Decisions) != 1 || fdLong.Decisions[0].Action != "open_long" || fdLong.Decisions[0].ValidatorRejection != "" {
 		t.Fatalf("Situation (a) LONG breakout U12 open must NOT be demoted, got err=%v fd=%+v", err, fdLong)
 	}
 
 	// Narrow scope checks:
-	// 1. Trigger-less open on the exact same PONSUSDT fixture MUST still demote (live RR 1.051 < 1.2).
+	// 1. Trigger-less open on the exact same PONSUSDT fixture MUST still demote (live gross RR 1.051, fee-net ≈0.98 < 1.2).
 	noTrigResp := `<decision>[{"symbol":"PONSUSDT","action":"open_short","leverage":10,"position_size_usd":50,` +
 		`"price":100.0,"stop_loss":103.0,"take_profit":95.0,"confidence":80,` +
 		`"selected_hunter_v7_signal_id":"sig-u12-pons"}]</decision>`
 	fdNoTrig, err := parseFullDecisionResponseWithTiers(
 		noTrigResp, 1000, 20, 20, 10, 10, nil, true, prices,
-		FixedDecisionRRFloor(1.2), 60, unknownHunterV7TierCounts, []CandidateCoin{ponsCand},
+		FixedDecisionRRFloor(1.2), 60, store.DefaultV7FeeNetCostPct, unknownHunterV7TierCounts, []CandidateCoin{ponsCand},
 	)
 	if err != nil || len(fdNoTrig.Decisions) != 1 || fdNoTrig.Decisions[0].Action != "wait" || !strings.Contains(fdNoTrig.Decisions[0].ValidatorRejection, "risk/reward") {
-		t.Fatalf("trigger-less open at live 99.1 (RR 1.051 < 1.2) must still demote, got err=%v fd=%+v", err, fdNoTrig)
+		t.Fatalf("trigger-less open at live 99.1 (gross RR 1.051, fee-net ≈0.98 < 1.2) must still demote, got err=%v fd=%+v", err, fdNoTrig)
 	}
 
 	// 2. Stamped #162/U11 candidate MUST keep using hydrated backend HunterV7TriggerPrice (99.1 -> demote), ignoring LLM trigger_price 100.0.
@@ -377,7 +378,7 @@ func TestU12b_F2_KernelParseRREntryPriceUsesTriggerForU12ConditionalOpens(t *tes
 	stampedCand.V7TriggerPrice = 99.1
 	fdStamped, err := parseFullDecisionResponseWithTiers(
 		ponsResp, 1000, 20, 20, 10, 10, nil, true, map[string]float64{"PONSUSDT": 100.0},
-		FixedDecisionRRFloor(1.2), 60, unknownHunterV7TierCounts, []CandidateCoin{stampedCand},
+		FixedDecisionRRFloor(1.2), 60, store.DefaultV7FeeNetCostPct, unknownHunterV7TierCounts, []CandidateCoin{stampedCand},
 	)
 	if err != nil || len(fdStamped.Decisions) != 1 || fdStamped.Decisions[0].Action != "wait" || !strings.Contains(fdStamped.Decisions[0].ValidatorRejection, "risk/reward") {
 		t.Fatalf("stamped #162/U11 candidate must still measure RR from backend trigger 99.1 and demote, got err=%v fd=%+v", err, fdStamped)
@@ -386,7 +387,7 @@ func TestU12b_F2_KernelParseRREntryPriceUsesTriggerForU12ConditionalOpens(t *tes
 	// 3. Non-Hunter-v7 strategy (hunterV7Mode=false) MUST NOT use LLM trigger_price (keeps AUD-B5 protection on market opens).
 	fdNonV7, err := parseFullDecisionResponseWithTiers(
 		ponsResp, 1000, 20, 20, 10, 10, nil, false, prices,
-		FixedDecisionRRFloor(1.2), 60, unknownHunterV7TierCounts, nil,
+		FixedDecisionRRFloor(1.2), 60, store.DefaultV7FeeNetCostPct, unknownHunterV7TierCounts, nil,
 	)
 	if err != nil || len(fdNonV7.Decisions) != 1 || fdNonV7.Decisions[0].Action != "wait" || !strings.Contains(fdNonV7.Decisions[0].ValidatorRejection, "risk/reward") {
 		t.Fatalf("non-Hunter-v7 open with trigger must still measure RR at live price 99.1 and demote, got err=%v fd=%+v", err, fdNonV7)
@@ -399,7 +400,7 @@ func TestU12b_F2_KernelParseRREntryPriceUsesTriggerForU12ConditionalOpens(t *tes
 		`"trigger":{"trigger_price":100.0,"required_close":"taker_buy_15m_lt_0_48","expires_in_bars":6}}]</decision>`
 	fdBadCode, err := parseFullDecisionResponseWithTiers(
 		badCodeResp, 1000, 20, 20, 10, 10, nil, true, prices,
-		FixedDecisionRRFloor(1.2), 60, unknownHunterV7TierCounts, []CandidateCoin{ponsCand},
+		FixedDecisionRRFloor(1.2), 60, store.DefaultV7FeeNetCostPct, unknownHunterV7TierCounts, []CandidateCoin{ponsCand},
 	)
 	if err != nil || len(fdBadCode.Decisions) != 1 || fdBadCode.Decisions[0].Action != "wait" || !strings.Contains(fdBadCode.Decisions[0].ValidatorRejection, "risk/reward") {
 		t.Fatalf("non-P1-3 required_close trigger must not bypass live-price RR check, got err=%v fd=%+v", err, fdBadCode)

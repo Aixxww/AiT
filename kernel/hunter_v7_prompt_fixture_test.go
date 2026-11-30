@@ -131,9 +131,12 @@ func u11FixtureContext(e *StrategyEngine) *Context {
 	leader := hunterV7PromptReadyLeaderCandidate("LEADUSDT", 2.0)
 	leader.V7SignalID = "sig-leadusdt"
 	leader.V7EntryZone = local.V7PriceZone{Lower: 1.995, Upper: 2.005}
-	leader.V7Invalidation = local.V7InvalidationRule{Price: 1.95, Reason: "below_4h_support"}
+	// U22: stop 1.96 (was 1.95). At the 2.5% stop the fixture's capped
+	// fee-net RR was (3.25-0.15)/(2.5+0.15) = 1.17 < 1.2 and the leader
+	// dropped out of the E/R set; at 2.0% it is 1.44, as intended.
+	leader.V7Invalidation = local.V7InvalidationRule{Price: 1.96, Reason: "below_4h_support"}
 	leader.V7Targets = []local.V7Target{{Price: 2.12, Reason: "atr_target"}, {Price: 2.2}}
-	leader.V7TP1Price, leader.V7TP1RR, leader.V7TP2Price, leader.V7TP2RR = 2.12, 2.4, 2.2, 4.0
+	leader.V7TP1Price, leader.V7TP1RR, leader.V7TP2Price, leader.V7TP2RR = 2.12, 3.0, 2.2, 5.0
 	leader.V7MarketRegime = "BULL"
 	leader.V7MarketShape = "trend"
 	leader.V7EntrySignal = "breakout"

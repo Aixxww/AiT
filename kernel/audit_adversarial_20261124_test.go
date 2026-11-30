@@ -101,7 +101,7 @@ func TestAudit_A3_TrendBreakoutExecutableWithoutTakerData(t *testing.T) {
 // AI failure with reason no_structured_decision, so it counts toward safe
 // mode instead of resetting the failure counter as a successful wait.
 func TestAudit_B1_ProseOnlyResponseIsSilentSuccessfulWait(t *testing.T) {
-	fd, err := parseFullDecisionResponse("Market looks unclear, I would wait for now.", 1000, 20, 20, 10, 10, nil, true, nil, FixedDecisionRRFloor(1.2), 0)
+	fd, err := parseFullDecisionResponse("Market looks unclear, I would wait for now.", 1000, 20, 20, 10, 10, nil, true, nil, FixedDecisionRRFloor(1.2), 0, store.DefaultV7FeeNetCostPct)
 	if err == nil {
 		t.Fatalf("a prose-only reply must be an AI failure, got decisions %+v", fd)
 	}
@@ -113,11 +113,11 @@ func TestAudit_B1_ProseOnlyResponseIsSilentSuccessfulWait(t *testing.T) {
 	}
 	// A truncated reply (decision tag never closed, no JSON array) is the
 	// same failure.
-	if _, err := parseFullDecisionResponse("<reasoning>BTC looks weak</reasoning>\n<decision>[{\"symbol\":", 1000, 20, 20, 10, 10, nil, true, nil, FixedDecisionRRFloor(1.2), 0); !errors.Is(err, ErrNoStructuredDecision) {
+	if _, err := parseFullDecisionResponse("<reasoning>BTC looks weak</reasoning>\n<decision>[{\"symbol\":", 1000, 20, 20, 10, 10, nil, true, nil, FixedDecisionRRFloor(1.2), 0, store.DefaultV7FeeNetCostPct); !errors.Is(err, ErrNoStructuredDecision) {
 		t.Fatalf("truncated reply: want no_structured_decision, got %v", err)
 	}
 	// An explicit structured wait is still a success.
-	if _, err := parseFullDecisionResponse(`<decision>[{"symbol":"ALL","action":"wait","blocked_reason_code":"confirmation_missing"}]</decision>`, 1000, 20, 20, 10, 10, nil, true, nil, FixedDecisionRRFloor(1.2), 0); err != nil {
+	if _, err := parseFullDecisionResponse(`<decision>[{"symbol":"ALL","action":"wait","blocked_reason_code":"confirmation_missing"}]</decision>`, 1000, 20, 20, 10, 10, nil, true, nil, FixedDecisionRRFloor(1.2), 0, store.DefaultV7FeeNetCostPct); err != nil {
 		t.Fatalf("structured wait must parse: %v", err)
 	}
 }
@@ -146,14 +146,14 @@ func TestAudit_B2_NoReviewableCandidateNotCheckedAgainstTiers(t *testing.T) {
 	}
 	// End to end through the existing demotion path.
 	resp := `<decision>[{"symbol":"ALL","action":"wait","blocked_reason_code":"no_reviewable_candidate"}]</decision>`
-	fd, err := parseFullDecisionResponseWithTiers(resp, 1000, 20, 20, 10, 10, nil, true, nil, FixedDecisionRRFloor(1.2), 0, withR, nil)
+	fd, err := parseFullDecisionResponseWithTiers(resp, 1000, 20, 20, 10, 10, nil, true, nil, FixedDecisionRRFloor(1.2), 0, store.DefaultV7FeeNetCostPct, withR, nil)
 	if err != nil || len(fd.Decisions) != 1 {
 		t.Fatalf("parse: %v %+v", err, fd)
 	}
 	if got := fd.Decisions[0]; got.BlockedReasonCode != "backend_guard_risk" || got.ValidatorRejection == "" {
 		t.Fatalf("contradicting wait must be demoted to backend_guard_risk, got %+v", got)
 	}
-	fd, _ = parseFullDecisionResponseWithTiers(resp, 1000, 20, 20, 10, 10, nil, true, nil, FixedDecisionRRFloor(1.2), 0, none, nil)
+	fd, _ = parseFullDecisionResponseWithTiers(resp, 1000, 20, 20, 10, 10, nil, true, nil, FixedDecisionRRFloor(1.2), 0, store.DefaultV7FeeNetCostPct, none, nil)
 	if got := fd.Decisions[0]; got.BlockedReasonCode != "no_reviewable_candidate" || got.ValidatorRejection != "" {
 		t.Fatalf("a true no_reviewable_candidate must pass, got %+v", got)
 	}
@@ -188,20 +188,20 @@ func TestAudit_B4_KernelConfidenceFloorIs60(t *testing.T) {
 	}
 	prices := map[string]float64{"XUSDT": 100}
 	// Configured 75: 70 rejected, 75 passes.
-	if err := validateDecision(mk(70), 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(1.2), 75); err == nil || !strings.Contains(err.Error(), "minimum 75") {
+	if err := validateDecision(mk(70), 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(1.2), 75, store.DefaultV7FeeNetCostPct); err == nil || !strings.Contains(err.Error(), "minimum 75") {
 		t.Fatalf("configured floor 75 must reject confidence 70, got %v", err)
 	}
-	if err := validateDecision(mk(75), 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(1.2), 75); err != nil {
+	if err := validateDecision(mk(75), 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(1.2), 75, store.DefaultV7FeeNetCostPct); err != nil {
 		t.Fatalf("configured floor 75 must accept 75: %v", err)
 	}
 	// Unset: the resolver's documented 60. 59 rejected, 65 passes.
 	if floor, configured := store.ResolveMinConfidence(0); floor != 60 || configured {
 		t.Fatalf("unset must resolve to 60, got %d (configured=%v)", floor, configured)
 	}
-	if err := validateDecision(mk(59), 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(1.2), 0); err == nil || !strings.Contains(err.Error(), "minimum 60") {
+	if err := validateDecision(mk(59), 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(1.2), 0, store.DefaultV7FeeNetCostPct); err == nil || !strings.Contains(err.Error(), "minimum 60") {
 		t.Fatalf("unset floor must reject 59 at 60, got %v", err)
 	}
-	if err := validateDecision(mk(65), 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(1.2), 0); err != nil {
+	if err := validateDecision(mk(65), 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(1.2), 0, store.DefaultV7FeeNetCostPct); err != nil {
 		t.Fatalf("unset floor 60 must accept 65: %v", err)
 	}
 	// The prompt states the same floor; no bare 70 as the implied minimum.
@@ -248,24 +248,24 @@ func TestAudit_B5_TriggerPriceInflatesKernelRR(t *testing.T) {
 		return d
 	}
 	prices := map[string]float64{"XUSDT": 100.5}
-	if err := validateDecision(mk(0), 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(2), 0); err == nil {
-		t.Fatal("RR 0.33 at the market price must fail a 2.0 floor")
+	if err := validateDecision(mk(0), 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(2), 0, store.DefaultV7FeeNetCostPct); err == nil {
+		t.Fatal("gross RR 0.33 at the market price must fail a 2.0 floor")
 	}
-	// A model trigger next to the stop (RR 4.0 at 99.4) no longer inflates RR.
-	if err := validateDecision(mk(99.4), 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(2), 0); err == nil {
-		t.Fatal("the model trigger 99.4 must not be the RR entry; RR at the market price 100.5 is 0.33")
+	// A model trigger next to the stop (gross RR 4.0 at 99.4) no longer inflates RR.
+	if err := validateDecision(mk(99.4), 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(2), 0, store.DefaultV7FeeNetCostPct); err == nil {
+		t.Fatal("the model trigger 99.4 must not be the RR entry; gross RR at the market price 100.5 is 0.33")
 	}
 	// The backend trigger of a conditional entry is the RR entry.
 	d := mk(0)
 	d.HunterV7ConditionalEntry, d.HunterV7TriggerPrice = true, 99.4
-	if err := validateDecision(d, 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(2), 0); err != nil {
-		t.Fatalf("RR 4.0 at the backend trigger 99.4 must pass: %v", err)
+	if err := validateDecision(d, 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(2), 0, store.DefaultV7FeeNetCostPct); err != nil {
+		t.Fatalf("fee-net RR ≈2.64 at the backend trigger 99.4 (gross 4.0) must pass the 2.0 floor: %v", err)
 	}
 	// A backend trigger on a non-conditional open is not the entry: the
 	// trader opens it at market.
 	d = mk(0)
 	d.HunterV7TriggerPrice = 99.4
-	if err := validateDecision(d, 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(2), 0); err == nil {
+	if err := validateDecision(d, 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(2), 0, store.DefaultV7FeeNetCostPct); err == nil {
 		t.Fatal("a market open is measured from the market price, not the signal trigger")
 	}
 }
@@ -275,7 +275,8 @@ func TestAudit_B5_TriggerPriceInflatesKernelRR(t *testing.T) {
 // decision with no real entry price fails instead of passing on the old
 // SL+0.2*(TP-SL) fallback (always RR 4.0).
 func TestB5_BackendEntryPriceDecidesRR(t *testing.T) {
-	// SL 99 / TP 101: from 99.4 RR = 1.6/0.4 = 4.0; from 100.5 RR = 0.5/1.5 = 0.33.
+	// SL 99 / TP 101: from 99.4 gross RR = 1.6/0.4 = 4.0 (fee-net ≈2.64);
+	// from 100.5 gross RR = 0.5/1.5 = 0.33 (fee-net ≈0.21).
 	base := func() *Decision {
 		return &Decision{Symbol: "XUSDT", Action: "open_long", Leverage: 5, PositionSizeUSD: 100, StopLoss: 99, TakeProfit: 101,
 			Confidence: 80, Trigger: &DecisionTrigger{TriggerPrice: 99.4}}
@@ -284,21 +285,21 @@ func TestB5_BackendEntryPriceDecidesRR(t *testing.T) {
 
 	conditional := base()
 	conditional.HunterV7ConditionalEntry, conditional.HunterV7TriggerPrice = true, 100.5
-	if err := validateDecision(conditional, 1000, 20, 20, 10, 10, nil, map[string]float64{"XUSDT": 99.4}, floor, 0); err == nil {
-		t.Fatal("conditional: RR 0.33 at the backend trigger must be rejected (model trigger and market price would pass)")
+	if err := validateDecision(conditional, 1000, 20, 20, 10, 10, nil, map[string]float64{"XUSDT": 99.4}, floor, 0, store.DefaultV7FeeNetCostPct); err == nil {
+		t.Fatal("conditional: fee-net RR ≈0.21 at the backend trigger must be rejected (model trigger and market price would pass)")
 	}
-	if err := validateDecision(base(), 1000, 20, 20, 10, 10, nil, map[string]float64{"XUSDT": 100.5}, floor, 0); err == nil {
-		t.Fatal("market open: RR 0.33 at the market price must be rejected (model trigger would pass)")
+	if err := validateDecision(base(), 1000, 20, 20, 10, 10, nil, map[string]float64{"XUSDT": 100.5}, floor, 0, store.DefaultV7FeeNetCostPct); err == nil {
+		t.Fatal("market open: fee-net RR ≈0.21 at the market price must be rejected (model trigger would pass)")
 	}
 	for _, prices := range []map[string]float64{nil, {}, {"XUSDT": 0}} {
-		err := validateDecision(base(), 1000, 20, 20, 10, 10, nil, prices, floor, 0)
+		err := validateDecision(base(), 1000, 20, 20, 10, 10, nil, prices, floor, 0, store.DefaultV7FeeNetCostPct)
 		if err == nil || !strings.Contains(err.Error(), "no real entry price") {
 			t.Fatalf("no entry price (%v) must fail the RR check, got %v", prices, err)
 		}
 	}
 	// The fallback also covers a short.
 	short := &Decision{Symbol: "XUSDT", Action: "open_short", Leverage: 5, PositionSizeUSD: 100, StopLoss: 101, TakeProfit: 99, Confidence: 80}
-	if err := validateDecision(short, 1000, 20, 20, 10, 10, nil, nil, floor, 0); err == nil {
+	if err := validateDecision(short, 1000, 20, 20, 10, 10, nil, nil, floor, 0, store.DefaultV7FeeNetCostPct); err == nil {
 		t.Fatal("a short with no entry price must fail the RR check")
 	}
 }
@@ -314,7 +315,7 @@ func TestB5_HydrationRunsBeforeValidation(t *testing.T) {
 	}
 	parse := func(prices map[string]float64, c []CandidateCoin) Decision {
 		t.Helper()
-		fd, err := parseFullDecisionResponseWithTiers(resp, 1000, 20, 20, 10, 10, nil, true, prices, FixedDecisionRRFloor(1.2), 0, unknownHunterV7TierCounts, c)
+		fd, err := parseFullDecisionResponseWithTiers(resp, 1000, 20, 20, 10, 10, nil, true, prices, FixedDecisionRRFloor(1.2), 0, store.DefaultV7FeeNetCostPct, unknownHunterV7TierCounts, c)
 		if err != nil || len(fd.Decisions) != 1 {
 			t.Fatalf("parse: %v %+v", err, fd)
 		}
@@ -329,8 +330,9 @@ func TestB5_HydrationRunsBeforeValidation(t *testing.T) {
 	if got.HunterV7TriggerPrice != 0 || got.HunterV7ConditionalEntry || got.HunterV7TP1Price != 0 {
 		t.Fatalf("a demoted open must carry no backend plan, got %+v", got)
 	}
-	// Backend trigger 99.4 (RR 4.0) passes with no market price at all,
-	// which is only possible if hydration ran first.
+	// Backend trigger 99.4 (gross RR 4.0, fee-net ≈2.64 ≥ 1.2) passes
+	// with no market price at all, which is only possible if hydration
+	// ran first.
 	got = parse(nil, cands(99.4))
 	if got.Action != "open_long" || got.HunterV7TriggerPrice != 99.4 || !got.HunterV7ConditionalEntry || got.HunterV7TP1Price != 101 {
 		t.Fatalf("conditional open at the backend trigger must pass and keep its plan, got %+v", got)

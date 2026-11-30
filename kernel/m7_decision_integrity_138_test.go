@@ -3,6 +3,8 @@ package kernel
 import (
 	"strings"
 	"testing"
+
+	"github.com/Aixxww/AiT/store"
 )
 
 // #138 M7a: the Hunter-score confidence caps run before the floor check, so
@@ -16,19 +18,19 @@ func TestM7a138LowHunterScoreCapIsJudgedByTheFloor(t *testing.T) {
 
 	// Configured floor 75: the cap to 65 now fails validation here.
 	d := mk()
-	err := validateDecision(d, 1000, 20, 20, 10, 10, lowScore, prices, FixedDecisionRRFloor(1.2), 75)
+	err := validateDecision(d, 1000, 20, 20, 10, 10, lowScore, prices, FixedDecisionRRFloor(1.2), 75, store.DefaultV7FeeNetCostPct)
 	if err == nil || !strings.Contains(err.Error(), "confidence 65 below absolute minimum 75") {
 		t.Fatalf("want the capped confidence rejected by the kernel floor, got %v (confidence=%d)", err, d.Confidence)
 	}
 	// Unset floor (60): the capped 65 still passes, as before.
 	d = mk()
-	if err := validateDecision(d, 1000, 20, 20, 10, 10, lowScore, prices, FixedDecisionRRFloor(1.2), 0); err != nil || d.Confidence != hunterLowScoreConfidenceCap {
+	if err := validateDecision(d, 1000, 20, 20, 10, 10, lowScore, prices, FixedDecisionRRFloor(1.2), 0, store.DefaultV7FeeNetCostPct); err != nil || d.Confidence != hunterLowScoreConfidenceCap {
 		t.Fatalf("unset floor: err=%v confidence=%d, want pass at %d", err, d.Confidence, hunterLowScoreConfidenceCap)
 	}
 	// The contradiction cap equals a configured floor, so it still passes.
 	d = mk()
 	contra := map[string]HunterScoreInfo{"XUSDT": {LongScore: 40, ShortScore: 60}}
-	if err := validateDecision(d, 1000, 20, 20, 10, 10, contra, prices, FixedDecisionRRFloor(1.2), 75); err != nil || d.Confidence != 75 {
+	if err := validateDecision(d, 1000, 20, 20, 10, 10, contra, prices, FixedDecisionRRFloor(1.2), 75, store.DefaultV7FeeNetCostPct); err != nil || d.Confidence != 75 {
 		t.Fatalf("contradiction cap: err=%v confidence=%d, want pass at 75", err, d.Confidence)
 	}
 }
