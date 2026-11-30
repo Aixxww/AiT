@@ -1804,6 +1804,7 @@ func (sig *V7T2Signal) ToV7SignalOutput(regime V7MarketRegime) V7SignalOutput {
 	if sig.HasRegime && sig.RegimeAction == "demoted" {
 		out.RiskTags = append(out.RiskTags, "t2_regime_demoted")
 	}
+	StampV7RegimeAgainstDirection(&out)
 	out.RiskLevel = V7RiskMedium
 	out.LifecycleState = sig.EffectiveStatus()
 	out.TriggerPrice = sig.Entry

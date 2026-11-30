@@ -1,12 +1,38 @@
 package local
 
-import "math"
+import (
+	"math"
+
+	"github.com/Aixxww/AiT/store"
+)
 
 // ============================================================================
 // Hunter v7 — Risk Scorer
 // ============================================================================
 // Computes a composite risk score [0, 100] for each signal.
 // Higher = more dangerous. Used to filter and tag signals.
+
+// V7RegimeAgainstDirection reports whether direction opposes regime under
+// Hunter v7's canonical counter-trend rule: LONG in trend_down or SHORT in
+// trend_up. Empty/unknown regimes and non-directional regimes (e.g. range,
+// mixed, panic_dump, market_pullback) return false.
+func V7RegimeAgainstDirection(direction V7Direction, regime V7MarketRegime) bool {
+	return (direction == V7DirLong && regime == V7RegimeTrendDown) ||
+		(direction == V7DirShort && regime == V7RegimeTrendUp)
+}
+
+// StampV7RegimeAgainstDirection appends store.V7RiskTagRegimeAgainstDirection
+// ("regime_against_direction") to sig.RiskTags (idempotently, without
+// duplicates) when sig opposes sig.MarketRegime under V7RegimeAgainstDirection.
+// Returns true iff the counter-trend condition matches. Shared single source of
+// truth for both native (AssessV7Risk) and Task-2 (V7T2Signal.ToV7SignalOutput).
+func StampV7RegimeAgainstDirection(sig *V7SignalOutput) bool {
+	if sig == nil || !V7RegimeAgainstDirection(sig.Direction, sig.MarketRegime) {
+		return false
+	}
+	sig.RiskTags = appendIfMissing(sig.RiskTags, store.V7RiskTagRegimeAgainstDirection)
+	return true
+}
 
 // AssessV7Risk computes the risk score for a signal output.
 func AssessV7Risk(sig *V7SignalOutput, ctx *V7SymbolContext) float64 {
@@ -70,10 +96,8 @@ func AssessV7Risk(sig *V7SignalOutput, ctx *V7SymbolContext) float64 {
 	}
 
 	// 6. Regime vs direction risk
-	if (sig.Direction == V7DirLong && sig.MarketRegime == V7RegimeTrendDown) ||
-		(sig.Direction == V7DirShort && sig.MarketRegime == V7RegimeTrendUp) {
+	if StampV7RegimeAgainstDirection(sig) {
 		risk += 15
-		sig.RiskTags = append(sig.RiskTags, "regime_against_direction")
 	}
 
 	// 7. OI anomaly risk
