@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Aixxww/AiT/kernel"
+	"github.com/Aixxww/AiT/logger"
 	"github.com/Aixxww/AiT/market"
 	"github.com/Aixxww/AiT/provider/local"
 	"github.com/Aixxww/AiT/store"
@@ -573,14 +574,29 @@ func (at *AutoTrader) handleHunterV7LLMTriggerDecision(ctx *kernel.Context, d *k
 	}
 
 	// 4. Strategy switch gate: disabled -> fail closed, NEVER market-opened.
+	// U13: when the candidate is counter-trend (regime_against_direction), surface
+	// counter_trend_market_open_forbidden and persist the veto verdict record.
 	if !at.conditionalEntryEnabled() {
-		actionRecord.BlockedReasonCode = store.V7BlockedReasonLLMTriggerConditionalDisabled
-		actionRecord.ConditionalRerouteSource = store.LifecycleEntrySourceLLMTriggerConditional
-		actionRecord.Error = fmt.Errorf("❌ [HUNTER V7 CONDITIONAL] %s %s blocked: LLM conditional trigger cannot register while conditional entry is disabled (%w)",
-			d.Symbol, d.Action, errConditionalEntryDisabled).Error()
+		isCT, markerKnown := kernel.HunterV7CandidateCounterTrend(*candidate)
+		if !markerKnown {
+			logger.Debugf("[HUNTER V7 U13] llm_trigger %s %s (%s): regime_against_direction marker absent/unknown (market_regime=%q, stack=%q); treating as non-counter-trend",
+				candidate.V7SetupType, d.Symbol, d.Action, candidate.V7MarketRegime, candidate.V7Stack)
+		}
+		if isCT {
+			actionRecord.BlockedReasonCode = store.V7BlockedReasonCounterTrendMarketOpenForbidden
+			actionRecord.ConditionalRerouteSource = store.LifecycleEntrySourceLLMTriggerConditional
+			actionRecord.Error = fmt.Errorf("❌ [HUNTER V7 CONDITIONAL] %s %s blocked (%s): counter-trend candidate (%s) cannot open at market and conditional entry is disabled (%w)",
+				d.Symbol, d.Action, store.V7BlockedReasonCounterTrendMarketOpenForbidden, store.V7RiskTagRegimeAgainstDirection, errConditionalEntryDisabled).Error()
+			at.recordV7RegimeVeto(ctx, candidate, d, store.V7RegimeVetoStageExecutionGuard, now)
+		} else {
+			actionRecord.BlockedReasonCode = store.V7BlockedReasonLLMTriggerConditionalDisabled
+			actionRecord.ConditionalRerouteSource = store.LifecycleEntrySourceLLMTriggerConditional
+			actionRecord.Error = fmt.Errorf("❌ [HUNTER V7 CONDITIONAL] %s %s blocked: LLM conditional trigger cannot register while conditional entry is disabled (%w)",
+				d.Symbol, d.Action, errConditionalEntryDisabled).Error()
+		}
 		at.logErrorf("%s", actionRecord.Error)
 		if record != nil {
-			record.ExecutionLog = append(record.ExecutionLog, fmt.Sprintf("❌ %s %s %s", d.Symbol, d.Action, store.V7BlockedReasonLLMTriggerConditionalDisabled))
+			record.ExecutionLog = append(record.ExecutionLog, fmt.Sprintf("❌ %s %s %s", d.Symbol, d.Action, actionRecord.BlockedReasonCode))
 		}
 		return false
 	}
@@ -608,7 +624,9 @@ func (at *AutoTrader) handleHunterV7LLMTriggerDecision(ctx *kernel.Context, d *k
 	})
 	if regErr != nil {
 		if errors.Is(regErr, errConditionalEntryDisabled) {
-			actionRecord.BlockedReasonCode = store.V7BlockedReasonLLMTriggerConditionalDisabled
+			if actionRecord.BlockedReasonCode != store.V7BlockedReasonCounterTrendMarketOpenForbidden {
+				actionRecord.BlockedReasonCode = store.V7BlockedReasonLLMTriggerConditionalDisabled
+			}
 		} else {
 			actionRecord.BlockedReasonCode = store.V7BlockedReasonLLMTriggerConditionalFailed
 		}

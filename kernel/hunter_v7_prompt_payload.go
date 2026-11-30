@@ -172,6 +172,11 @@ type hunterV7ExecutionContract struct {
 	ReboundState              string `json:"rebound_state,omitempty"`
 	ConditionalTriggerConfirm string `json:"conditional_trigger_confirm,omitempty"`
 	LLMRole                   string `json:"llm_role,omitempty"`
+	// U13: regime-direction asymmetry veto metadata for open-reviewable
+	// counter-trend candidates (regime_against_direction). Omitted for all
+	// trend-aligned, regime-neutral, and WATCH/REJECTED/stamped candidates.
+	MarketOpenVetoReason string `json:"market_open_veto_reason,omitempty"`
+	MarketOpenVetoStage  string `json:"market_open_veto_stage,omitempty"`
 }
 
 func buildHunterV7ExecutionContract(coin CandidateCoin) hunterV7ExecutionContract {
@@ -203,6 +208,15 @@ func buildHunterV7ExecutionContract(coin CandidateCoin) hunterV7ExecutionContrac
 		contract.EntryPermission = "live_confirmation_required"
 	default:
 		contract.EntryPermission = "no_direct_open"
+	}
+	if HunterV7CandidateHasMarketOpenRegimeVeto(coin) {
+		contract.EntryPermission = "conditional_only"
+		contract.MarketOpenVetoReason = store.V7BlockedReasonCounterTrendMarketOpenForbidden
+		stage := store.V7RegimeVetoStagePromptFinal
+		if coin.V7RegimeVetoVerdict != nil && coin.V7RegimeVetoVerdict.Stage != "" {
+			stage = coin.V7RegimeVetoVerdict.Stage
+		}
+		contract.MarketOpenVetoStage = stage
 	}
 
 	contract.HardBlocks = hunterV7HardBlockEntries(coin)

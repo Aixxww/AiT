@@ -169,6 +169,8 @@ type hunterV7V2Execution struct {
 	Tier                      string           `json:"tier"`
 	TierReason                string           `json:"tier_reason"`
 	EntryPermission           string           `json:"entry_permission"`
+	MarketOpenVetoReason      string           `json:"market_open_veto_reason,omitempty"`
+	MarketOpenVetoStage       string           `json:"market_open_veto_stage,omitempty"`
 	ConditionalEntryMode      string           `json:"conditional_entry_mode,omitempty"`
 	ConditionalSource         string           `json:"conditional_source,omitempty"`
 	ConditionalTriggerConfirm string           `json:"conditional_trigger_confirm,omitempty"`
@@ -360,11 +362,14 @@ func (e *StrategyEngine) buildHunterV7V2Payload(item hunterV7PromptCandidate, pr
 	if coin.V7DriftReference != "" {
 		driftRef = coin.V7DriftReference
 	}
+	contract := buildHunterV7ExecutionContract(coin)
 	x := hunterV7V2Execution{
-		Tier:            hunterV7V2Enum("tier", item.Tier),
-		TierReason:      hunterV7V2ReasonCode(item.Reason),
-		EntryPermission: buildHunterV7ExecutionContract(coin).EntryPermission,
-		LLMRole:         hunterV7V2Enum("role", llmRole),
+		Tier:                 hunterV7V2Enum("tier", item.Tier),
+		TierReason:           hunterV7V2ReasonCode(item.Reason),
+		EntryPermission:      contract.EntryPermission,
+		MarketOpenVetoReason: contract.MarketOpenVetoReason,
+		MarketOpenVetoStage:  contract.MarketOpenVetoStage,
+		LLMRole:              hunterV7V2Enum("role", llmRole),
 		DoctrineVersion: e.hunterV7PromptConfig().DoctrineVersion(),
 		Limits: hunterV7V2Limits{
 			MinRRRatio:         minRR,

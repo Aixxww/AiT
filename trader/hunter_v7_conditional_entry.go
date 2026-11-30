@@ -321,6 +321,18 @@ func (at *AutoTrader) registerHunterV7ConditionalEntry(ctx *kernel.Context, deci
 func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Context, decision *kernel.Decision, side string, record *store.DecisionAction, now time.Time, opts hunterV7ConditionalRegisterOptions) error {
 	if !opts.ReroutedFromGuard && !at.conditionalEntryEnabled() {
 		// Fail closed: a conditional candidate must never be entered at market.
+		// U13: when the candidate is marked counter-trend, surface the distinct
+		// counter_trend_market_open_forbidden veto reason and verdict record.
+		if cand := hunterV7CandidateForDecision(ctx, decision); cand != nil {
+			if isCT, _ := kernel.HunterV7CandidateCounterTrend(*cand); isCT {
+				if record != nil {
+					record.BlockedReasonCode = store.V7BlockedReasonCounterTrendMarketOpenForbidden
+				}
+				at.recordV7RegimeVeto(ctx, cand, decision, store.V7RegimeVetoStageExecutionGuard, now)
+				return fmt.Errorf("❌ [HUNTER V7 CONDITIONAL] %s %s blocked (%s): counter-trend candidate (%s) cannot open at market and conditional entry is disabled (%w)",
+					decision.Symbol, decision.Action, store.V7BlockedReasonCounterTrendMarketOpenForbidden, store.V7RiskTagRegimeAgainstDirection, errConditionalEntryDisabled)
+			}
+		}
 		return fmt.Errorf("❌ [HUNTER V7 CONDITIONAL] %s %s blocked: candidate is conditional on its trigger but conditional entry is disabled (%w)",
 			decision.Symbol, decision.Action, errConditionalEntryDisabled)
 	}

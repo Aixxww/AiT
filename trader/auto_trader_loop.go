@@ -409,7 +409,16 @@ func (at *AutoTrader) runGuardedDecision(ctx *kernel.Context, d *kernel.Decision
 				code := guardOutcome.SoleClosedBarConfirmCode
 				if regErr := at.rerouteHunterV7ConfirmationVeto(ctx, d, side, code, trigger, inval, actionRecord, now); regErr != nil {
 					if errors.Is(regErr, errConditionalEntryDisabled) {
-						actionRecord.BlockedReasonCode = store.V7BlockedReasonConditionalRerouteDisabled
+						if guardOutcome.Candidate != nil {
+							if isCT, _ := kernel.HunterV7CandidateCounterTrend(*guardOutcome.Candidate); isCT {
+								actionRecord.BlockedReasonCode = store.V7BlockedReasonCounterTrendMarketOpenForbidden
+								at.recordV7RegimeVeto(ctx, guardOutcome.Candidate, d, store.V7RegimeVetoStageExecutionGuard, now)
+							} else {
+								actionRecord.BlockedReasonCode = store.V7BlockedReasonConditionalRerouteDisabled
+							}
+						} else {
+							actionRecord.BlockedReasonCode = store.V7BlockedReasonConditionalRerouteDisabled
+						}
 					} else {
 						actionRecord.BlockedReasonCode = store.V7BlockedReasonConditionalRerouteFailed
 					}
@@ -436,6 +445,12 @@ func (at *AutoTrader) runGuardedDecision(ctx *kernel.Context, d *kernel.Decision
 			}
 		}
 		at.logErrorf("❌ Hunter v7 execution guard blocked (%s %s): %v", d.Symbol, d.Action, guardOutcome.Err)
+		if guardOutcome.BlockedReasonCode != "" {
+			actionRecord.BlockedReasonCode = guardOutcome.BlockedReasonCode
+		}
+		if guardOutcome.BlockedReasonCode == store.V7BlockedReasonCounterTrendMarketOpenForbidden {
+			at.recordV7RegimeVeto(ctx, guardOutcome.Candidate, d, store.V7RegimeVetoStageExecutionGuard, now)
+		}
 		actionRecord.Error = guardOutcome.Err.Error()
 		if record != nil {
 			record.ExecutionLog = append(record.ExecutionLog, fmt.Sprintf("❌ %s %s blocked: %v", d.Symbol, d.Action, guardOutcome.Err))
