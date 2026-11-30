@@ -147,6 +147,10 @@ type CandidateCoin struct {
 	// them non-executable-now without altering tier, verdict, or execution guards.
 	V7ScanGuardBlocks         []HunterV7ExecutionGuardBlock `json:"-"`
 	v7ScanGuardsEvaluated     bool
+	// V7LivePriceTiming carries U15 structured live-price timing geometry
+	// (ATR15m distance to zone edges, live RR, trigger drift, confirm-bar
+	// close deviation) computed at scan time and refreshed at prompt build.
+	V7LivePriceTiming         *HunterV7LivePriceTiming `json:"-"`
 	// V7AssembledTier / V7AssembledReason keep the assembly verdict after
 	// FinalizeHunterV7Tiers has replaced V7ExecutionTier / V7TierReason with
 	// the prompt-final verdict (#86). Empty until finalization; read only
@@ -871,6 +875,7 @@ func AssembleHunterV7CandidateCoins(signals []local.V7SignalOutput, direction st
 		}
 		candidates[i].V7ScanGuardBlocks = EvaluateHunterV7ScanGuardBlocks(candidates[i], price, candidates, geometry)
 		candidates[i].v7ScanGuardsEvaluated = true
+		candidates[i].V7LivePriceTiming = BuildHunterV7LivePriceTiming(candidates[i], price, geometry)
 	}
 	return candidates
 }

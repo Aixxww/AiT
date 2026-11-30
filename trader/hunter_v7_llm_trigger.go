@@ -563,6 +563,19 @@ func (at *AutoTrader) handleHunterV7LLMTriggerDecision(ctx *kernel.Context, d *k
 		return false
 	}
 
+	// 2b. U15 Spec #1: re-verify live market price against tighter invalidation
+	// (catching live exchange price movement after prompt snapshot build).
+	if code, liveErr := at.validateHunterV7DecisionLivePriceTiming(ctx, candidate, d, side, true); liveErr != nil {
+		actionRecord.BlockedReasonCode = code
+		actionRecord.ConditionalRerouteSource = store.LifecycleEntrySourceLLMTriggerConditional
+		actionRecord.Error = liveErr.Error()
+		at.logErrorf("%s", actionRecord.Error)
+		if record != nil {
+			record.ExecutionLog = append(record.ExecutionLog, fmt.Sprintf("❌ %s %s %s: %v", d.Symbol, d.Action, code, liveErr))
+		}
+		return false
+	}
+
 	// 3. Enforce all remaining non-awaited confirmations & zone/whale guards.
 	if remErr := at.evaluateHunterV7LLMTriggerRemainingChecks(ctx, candidate, d, side, res); remErr != nil {
 		at.logErrorf("❌ Hunter v7 LLM-trigger conditional blocked by remaining guard (%s %s): %v", d.Symbol, d.Action, remErr)

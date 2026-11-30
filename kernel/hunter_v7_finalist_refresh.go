@@ -38,24 +38,33 @@ type HunterV7FinalistRefresh struct {
 	Err       string        `json:"error,omitempty"`
 }
 
-// hunterV7FinalistTierRank orders finalists by their assembly tier: the
-// final tier needs the very data being refreshed, so the selection uses the
-// tier the candidate arrived with.
-func hunterV7FinalistTierRank(tier string) int {
-	switch strings.ToUpper(tier) {
+// hunterV7FinalistTierRank orders finalists by their assembly tier and
+// market-immediate enterability (U15): non-conditional, non-vetoed EXECUTABLE
+// candidates refresh first, followed by other EXECUTABLE, then non-conditional
+// REVIEWABLE, then conditional/waiting REVIEWABLE, then WATCH.
+func hunterV7FinalistTierRank(c CandidateCoin) int {
+	conditionalOrVetoed := c.V7ConditionalEntry || HunterV7CandidateHasMarketOpenRegimeVeto(c) || len(c.V7ScanGuardBlocks) > 0
+	switch strings.ToUpper(c.V7ExecutionTier) {
 	case "EXECUTABLE":
-		return 0
-	case "REVIEWABLE":
+		if !conditionalOrVetoed {
+			return 0
+		}
 		return 1
-	case "WATCH":
-		return 2
-	default:
+	case "REVIEWABLE":
+		if !conditionalOrVetoed {
+			return 2
+		}
 		return 3
+	case "WATCH":
+		return 4
+	default:
+		return 5
 	}
 }
 
 // selectHunterV7Finalists returns up to n candidate symbols that have market
-// data and no open position, best first (tier, then AI priority).
+// data and no open position, best first (tier + market-immediate priority,
+// then AI priority).
 func selectHunterV7Finalists(ctx *Context, n int) []string {
 	held := make(map[string]bool, len(ctx.Positions))
 	for _, p := range ctx.Positions {
@@ -76,7 +85,7 @@ func selectHunterV7Finalists(ctx *Context, n int) []string {
 			continue
 		}
 		seen[c.Symbol] = true
-		cands = append(cands, cand{c.Symbol, hunterV7FinalistTierRank(c.V7ExecutionTier), c.V7AIPriority})
+		cands = append(cands, cand{c.Symbol, hunterV7FinalistTierRank(c), c.V7AIPriority})
 	}
 	sort.SliceStable(cands, func(i, j int) bool {
 		if cands[i].rank != cands[j].rank {

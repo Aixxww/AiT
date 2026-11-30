@@ -1471,8 +1471,15 @@ func (at *AutoTrader) refreshHunterV7OpenPreflight(ctx *kernel.Context, decision
 	if decision == nil || !at.isHunterV7Strategy() || (decision.Action != "open_long" && decision.Action != "open_short") {
 		return currentPrice, false, nil
 	}
-	finalPrice := at.resolveOpenExecutionPrice(decision.Symbol, side, currentPrice)
-	if finalPrice <= 0 {
+	var finalPrice float64
+	if at.trader != nil {
+		live, ok := at.freshOpenExecutionPrice(decision.Symbol, side)
+		if !ok || !hunterV7FinitePositiveFloat(live) {
+			return currentPrice, false, fmt.Errorf("❌ [HUNTER V7 LIVE TIMING] %s %s blocked (%s): fresh live orderbook/ticker quote unavailable during open preflight",
+				decision.Symbol, decision.Action, store.V7BlockedReasonLivePriceTimingStale)
+		}
+		finalPrice = live
+	} else {
 		finalPrice = currentPrice
 	}
 	evidence, err := at.collectHunterV7RefreshEvidence(ctx, decision, side, finalPrice, decisionPriceBeforeRepair)
@@ -1822,6 +1829,12 @@ func (at *AutoTrader) validateHunterV7LiveOpenGuard(ctx *kernel.Context, decisio
 				}
 			}
 		}
+	}
+	// U15 Spec #4: fire-time consistency close-out across market and conditional
+	// fire paths on the live orderbook quote (tighter invalidation + U10 band
+	// for non-pullback opens without a setup zone_pos guard).
+	if err := validateHunterV7FireTimeLivePriceTiming(candidate, decision, side, livePrice); err != nil {
+		return err
 	}
 	if err := validateHunterV7WhaleFlowGuard(candidate, decision, livePrice); err != nil {
 		return err

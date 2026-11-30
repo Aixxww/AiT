@@ -345,6 +345,16 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 		return fmt.Errorf("❌ [HUNTER V7 CONDITIONAL] %s %s blocked: no conditional candidate with a trigger price (conditional_contract_mismatch)",
 			decision.Symbol, decision.Action)
 	}
+	// U15 Spec #1: re-verify live market price against tighter invalidation
+	// before registering any conditional entry (#162, U9 reroute, U11 pullback,
+	// U12 LLM-trigger). If live price has already invalidated the shape, refuse
+	// registration fail-closed with live_price_timing_invalidated.
+	if code, liveErr := at.validateHunterV7DecisionLivePriceTiming(ctx, candidate, decision, side, true); liveErr != nil {
+		if record != nil && code != "" {
+			record.BlockedReasonCode = code
+		}
+		return liveErr
+	}
 	storedDecision := *decision
 	storedDecision.HunterV7TriggerPrice = trigger
 	if err := at.validateOpenDecision(&storedDecision, trigger, side); err != nil {
@@ -801,17 +811,17 @@ func (at *AutoTrader) executeHunterV7PendingEntry(p *hunterV7PendingEntry) {
 			return at.executeOpenShortWithRecord(ctx, decision, record)
 		}
 	}
-	// AUD-C6 / U10b Fix 3 / U12b F7: the execution guard (tier, tags,
-	// freshness, confirmations, entry zone — including original [Lower, Upper]
-	// for U11 and U12 pullback entries via validateHunterV7EntryZone) runs
-	// again at fire time against firePrice, and refreshHunterV7OpenPreflight
-	// re-checks validateHunterV7EntryZone on the live orderbook finalPrice.
-	// Fail closed if a U12 pullback entry fires with no live firePrice (== 0)
-	// so post-sizing checks cannot fall back to a stale t0 reference price.
+	// AUD-C6 / U10b Fix 3 / U12b F7 / U15 Spec #4: the execution guard (tier,
+	// tags, freshness, confirmations, entry zone — including original
+	// [Lower, Upper] for U11 and U12 pullback entries via
+	// validateHunterV7EntryZone) runs again at fire time against firePrice, and
+	// refreshHunterV7OpenPreflight re-checks validateHunterV7EntryZone +
+	// validateHunterV7FireTimeLivePriceTiming on the live orderbook finalPrice.
+	// Fail closed if ANY pullback entry (both U11 ladder rebound and U12
+	// pullback) fires with no live firePrice (== 0) so post-sizing checks
+	// cannot fall back to a stale t0 reference price.
 	var err error
-	if p.TriggerMode == store.V7ConditionalModePullbackRejection &&
-		p.ConditionalSource == store.LifecycleEntrySourceLLMTriggerConditional &&
-		!(firePrice > 0) {
+	if p.TriggerMode == store.V7ConditionalModePullbackRejection && !(firePrice > 0) {
 		err = fmt.Errorf("execution guard at fire time: ❌ [HUNTER V7 GUARD] %s %s blocked: missing live fire price for pullback original entry zone check [%.8f, %.8f] (live_price_in_entry_zone)",
 			fireCand.V7SetupType, d.Symbol, fireCand.V7EntryZone.Lower, fireCand.V7EntryZone.Upper)
 	} else {

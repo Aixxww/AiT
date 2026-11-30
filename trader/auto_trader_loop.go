@@ -419,7 +419,7 @@ func (at *AutoTrader) runGuardedDecision(ctx *kernel.Context, d *kernel.Decision
 						} else {
 							actionRecord.BlockedReasonCode = store.V7BlockedReasonConditionalRerouteDisabled
 						}
-					} else {
+					} else if actionRecord.BlockedReasonCode != store.V7BlockedReasonLivePriceTimingInvalidated {
 						actionRecord.BlockedReasonCode = store.V7BlockedReasonConditionalRerouteFailed
 					}
 					actionRecord.ConditionalRerouteSource = code
@@ -456,6 +456,32 @@ func (at *AutoTrader) runGuardedDecision(ctx *kernel.Context, d *kernel.Decision
 			record.ExecutionLog = append(record.ExecutionLog, fmt.Sprintf("❌ %s %s blocked: %v", d.Symbol, d.Action, guardOutcome.Err))
 		}
 		return false
+	}
+
+	// U15 Spec #1: decision-time live-price timing re-verification after LLM
+	// approval and before execution/registration. Verifies live market price
+	// (fail-closed if unavailable for market opens; never falls back to
+	// closed-bar price or LLM-reported decision.Price) has not invalidated the
+	// shape and still satisfies U10 effective band, 0.5% drift cap, and
+	// live-price RR floor (for market opens). Conditional registrations also
+	// verify live price has not breached tighter invalidation.
+	if at.isHunterV7Strategy() && d.ValidatorRejection == "" && (d.Action == "open_long" || d.Action == "open_short") {
+		side := "long"
+		if d.Action == "open_short" {
+			side = "short"
+		}
+		isCond := d.HunterV7ConditionalEntry && guardOutcome.Candidate != nil && guardOutcome.Candidate.V7ConditionalEntry
+		if code, liveErr := at.validateHunterV7DecisionLivePriceTiming(ctx, guardOutcome.Candidate, d, side, isCond); liveErr != nil {
+			at.logErrorf("❌ Hunter v7 live-price timing blocked (%s %s, code=%s): %v", d.Symbol, d.Action, code, liveErr)
+			if code != "" {
+				actionRecord.BlockedReasonCode = code
+			}
+			actionRecord.Error = liveErr.Error()
+			if record != nil {
+				record.ExecutionLog = append(record.ExecutionLog, fmt.Sprintf("❌ %s %s %s: %v", d.Symbol, d.Action, code, liveErr))
+			}
+			return false
+		}
 	}
 
 	if err := at.executeDecisionWithRecord(ctx, d, actionRecord); err != nil {
