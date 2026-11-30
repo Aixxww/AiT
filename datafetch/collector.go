@@ -42,6 +42,12 @@ type DataCollector struct {
 	fetcher *DataFetcher
 	ws      *WSManager
 	social  *LunarCrushClient
+
+	// U19: intraday mover tracker, fed from every REST snapshot (bulk
+	// ticker data only — zero new exchange requests). lastMoverPins is
+	// the pin set last published to the fetcher under U19MoverPinOwner.
+	movers        *MoverTracker
+	lastMoverPins []string
 }
 
 // NewDataCollector creates a new DataCollector.
@@ -115,6 +121,7 @@ func NewDataCollector(cfg CollectorConfig, store *Store) *DataCollector {
 		fetcher: fetcher,
 		ws:      ws,
 		social:  socialClient,
+		movers:  NewMoverTracker(),
 	}
 }
 
@@ -125,6 +132,84 @@ func (dc *DataCollector) SetPinnedDetailSymbols(owner string, symbols []string) 
 		return
 	}
 	dc.fetcher.SetPinnedDetailSymbols(owner, symbols)
+}
+
+// MoverPins returns the U19 mover tracker's current pin set (observability).
+func (dc *DataCollector) MoverPins() []string {
+	if dc == nil || dc.movers == nil {
+		return nil
+	}
+	return dc.movers.Pins()
+}
+
+// updateMovers (U19) feeds the mover tracker from a fresh snapshot and
+// republishes the governed pin set when it changes. It runs AFTER the
+// fetch that produced the snapshot, so pins take effect from the next
+// REST round (one-round lag, bounded by RestInterval). Data source is
+// exclusively the snapshot's bulk ticker fields (Price, QuoteVolume24h,
+// present for every symbol) — no new exchange requests.
+//
+// The allowance enforces the global detail-set ceiling: this tracker may
+// hold at most U19MaxDetailSetSize - TopNForDetail - (pins owned by other
+// owners, e.g. U11 conditional entries) pins, so TopN + all pins stays
+// <= U19MaxDetailSetSize in steady state. Sticky pins already published
+// are never force-evicted by a shrinking allowance; additions simply stop
+// until the set decays below it through the tracker's TTL rule.
+func (dc *DataCollector) updateMovers(snap *Snapshot) {
+	if dc == nil || dc.movers == nil || dc.fetcher == nil || snap == nil {
+		return
+	}
+	at := snap.CreatedAt
+	if at.IsZero() {
+		at = time.Now()
+	}
+	for sym, ss := range snap.Symbols {
+		if ss == nil {
+			continue
+		}
+		dc.movers.Observe(sym, ss.Price, ss.QuoteVolume24h, at)
+	}
+
+	exclude := make(map[string]bool)
+	for _, sym := range dc.fetcher.lastDetailSymbols() {
+		exclude[sym] = true
+	}
+
+	own := make(map[string]bool)
+	for _, sym := range dc.movers.Pins() {
+		own[sym] = true
+	}
+	otherPins := 0
+	for _, sym := range dc.fetcher.pinnedDetailSymbols() {
+		if !own[sym] {
+			otherPins++
+		}
+	}
+	allowance := U19MaxDetailSetSize - dc.cfg.TopNForDetail - otherPins
+	if allowance < 0 {
+		allowance = 0
+	}
+
+	pins := dc.movers.Update(at, exclude, allowance)
+	if !stringSlicesEqual(pins, dc.lastMoverPins) {
+		dc.lastMoverPins = append(dc.lastMoverPins[:0], pins...)
+		dc.fetcher.SetPinnedDetailSymbols(U19MoverPinOwner, pins)
+		if len(pins) > 0 {
+			log.Printf("datafetch: U19 mover pins updated: %d pinned (allowance %d): %v", len(pins), allowance, pins)
+		}
+	}
+}
+
+func stringSlicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // Start launches all data collection goroutines:
@@ -155,6 +240,7 @@ func (dc *DataCollector) Start(ctx context.Context) {
 		}
 	}
 	dc.store.Swap(snap)
+	dc.updateMovers(snap)
 	log.Printf("datafetch: initial snapshot: %d symbols, %v", snap.Meta.SymbolCount, snap.Meta.FetchDuration)
 
 	symbols := dc.fetcher.Symbols()
@@ -200,6 +286,7 @@ func (dc *DataCollector) restLoop(ctx context.Context) {
 			mergeCarriedSlowDerivatives(current, snap, dc.cfg.SlowFieldMaxAge)
 
 			dc.store.Swap(snap)
+			dc.updateMovers(snap)
 			m := snap.Meta
 			log.Printf("datafetch: REST refresh: %d symbols, %v, %d errors, detail %d/%d (skipped %d), slow due %d, requests %d, weight %d, 429/418 %d, server weight %d",
 				m.SymbolCount, m.FetchDuration, m.RestErrors, m.DetailCompleted, m.DetailRequested, m.DetailSkippedDeadline,

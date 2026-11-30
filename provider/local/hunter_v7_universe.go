@@ -67,11 +67,21 @@ func BuildV7Universe(snap *datafetch.Snapshot) []V7SymbolContext {
 		// Ordinary routed setups need derivatives detail, but high-amplitude
 		// symbols and fast new-activity movers must stay visible for mover
 		// attribution even before OI detail has been fetched by the detail selector.
+		//
+		// U19 cleanup: the pre-U19 check also carried
+		// symbolVelocityScore(ss) < 2.0 and symbolNewActivityScore(ss) < 3.0
+		// clauses. Both scores are derived exclusively from 5m/15m klines,
+		// and on the population this branch governs (OI <= 0, i.e. the
+		// symbol is not in the detail set, so no klines were fetched for
+		// it) they are identically 0 — the clauses could never rescue an
+		// OI == 0 symbol and were dead code (audit U19; run-2 census:
+		// every OI == 0 funnel row had zero klines). The surviving escape
+		// hatches (24h amplitude, drawdown from 24h high) read bulk ticker
+		// fields that exist for every symbol. Symbols admitted through
+		// them still face the zero-kline short-circuit in Step 3.
 		if ss.OI <= 0 &&
 			symbolAmplitude24h(ss) < 12 &&
-			symbolDrawdownFromHigh24h(ss) < 8 &&
-			symbolVelocityScore(ss) < 2.0 &&
-			symbolNewActivityScore(ss) < 3.0 {
+			symbolDrawdownFromHigh24h(ss) < 8 {
 			continue
 		}
 		raw = append(raw, rawEntry{sym: sym, ss: ss})
@@ -286,6 +296,19 @@ func BuildV7Universe(snap *datafetch.Snapshot) []V7SymbolContext {
 	sort.Strings(selectedSyms)
 	for _, sym := range selectedSyms {
 		ss := selected[sym]
+		// U19 zero-kline short-circuit: a symbol with no klines in any
+		// interval has no detail data (it is not in the collector's detail
+		// set). Evaluating it through all 22 modules can only produce
+		// data-missing failures and a synthetic module_no_match record —
+		// 2,516 such fake rows in run 2 (53.7% of all module_no_match).
+		// Exclude it from the evaluated universe instead: the symbol then
+		// leaves no funnel record for the cycle, exactly like a symbol
+		// that was never admitted (the ABSENT semantics). U19's mover
+		// tracker is the mechanism that gets such symbols real detail
+		// data (pinned into the detail set) when they start moving.
+		if !symbolHasKlines(ss) {
+			continue
+		}
 		ctx := buildSymbolContext(sym, ss, snap)
 		if ctx != nil {
 			universe = append(universe, *ctx)
@@ -293,6 +316,22 @@ func BuildV7Universe(snap *datafetch.Snapshot) []V7SymbolContext {
 	}
 
 	return universe
+}
+
+// symbolHasKlines reports whether the snapshot carries at least one kline
+// bar in any interval (U19 zero-kline test). Symbols whose only klines are
+// carried structural bars (4h/1d from a previous detail round) count as
+// having data: partial, but real.
+func symbolHasKlines(ss *datafetch.SymbolSnapshot) bool {
+	if ss == nil {
+		return false
+	}
+	for _, bars := range ss.Klines {
+		if len(bars) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // buildSymbolContext derives all technical indicators for a single symbol.
