@@ -270,8 +270,14 @@ func (r *V7Router) RouteDetailed(universe []V7SymbolContext, regime V7MarketRegi
 	// Resolve conflicts (same symbol, opposite directions)
 	allSignals = ResolveV7Conflicts(allSignals)
 
-	confirmed := filterV7SignalsForLLM(allSignals, cfg)
+	// U17a ordering: the per-theme correlation cap runs BEFORE the global
+	// MaxOutput diversify cap, so one theme can no longer evict other
+	// themes before being culled itself (Run-2 Cycle 23: diversify filled
+	// all 10 slots with ThemeUnknown setups, evicting funding rows, and
+	// the correlation filter then threw away 5 of those 10, leaving 5).
+	confirmed := filterV7SignalsForLLMPriority(allSignals, cfg)
 	confirmed = applyV7CorrelationFilter(confirmed, cfg)
+	confirmed = capV7SignalsForLLM(confirmed, cfg)
 	watches := BuildV7PreMoveRadar(universe, regime, cfg)
 	out := appendV7WatchSignals(confirmed, watches, cfg)
 	raw := append([]V7SignalOutput{}, allSignals...)
@@ -443,11 +449,19 @@ func CalcAIPriority(sig *V7SignalOutput, cfg V7Config) float64 {
 }
 
 func filterV7SignalsForLLM(signals []V7SignalOutput, cfg V7Config) []V7SignalOutput {
+	return capV7SignalsForLLM(filterV7SignalsForLLMPriority(signals, cfg), cfg)
+}
+
+// filterV7SignalsForLLMPriority drops filtered-status rows and keeps
+// AIPriority >= MinAIPriority (or conflict_watch), sorted by AIPriority
+// desc. It does NOT apply the MaxOutput cap: RouteDetailed runs the
+// correlation filter first (U17a ordering) and caps afterwards via
+// capV7SignalsForLLM.
+func filterV7SignalsForLLMPriority(signals []V7SignalOutput, cfg V7Config) []V7SignalOutput {
 	minPriority := cfg.MinAIPriority
 	if minPriority <= 0 {
 		minPriority = 55
 	}
-	maxOutput := cfg.MaxOutput
 
 	eligible := make([]V7SignalOutput, 0, len(signals))
 	for _, sig := range signals {
@@ -477,12 +491,21 @@ func filterV7SignalsForLLM(signals []V7SignalOutput, cfg V7Config) []V7SignalOut
 	// kernel.
 
 	sort.Slice(filtered, func(i, j int) bool {
-		return filtered[i].AIPriority > filtered[j].AIPriority
+		return lessV7SignalPriority(filtered[i], filtered[j])
 	})
-	if maxOutput > 0 && len(filtered) > maxOutput {
-		filtered = diversifyV7Signals(filtered, maxOutput)
-	}
 	return filtered
+}
+
+// capV7SignalsForLLM applies the MaxOutput diversify cap (at most 10
+// LLM-facing signals). Called after the correlation filter in RouteDetailed
+// (U17a ordering); filterV7SignalsForLLM preserves the old combined
+// behavior for its other callers/tests.
+func capV7SignalsForLLM(signals []V7SignalOutput, cfg V7Config) []V7SignalOutput {
+	maxOutput := cfg.MaxOutput
+	if maxOutput > 0 && len(signals) > maxOutput {
+		return diversifyV7Signals(signals, maxOutput)
+	}
+	return signals
 }
 
 func applyV7CorrelationFilter(signals []V7SignalOutput, cfg V7Config) []V7SignalOutput {
@@ -527,7 +550,7 @@ func applyV7CorrelationFilter(signals []V7SignalOutput, cfg V7Config) []V7Signal
 		seen[key] = struct{}{}
 	}
 	sort.Slice(filtered, func(i, j int) bool {
-		return filtered[i].AIPriority > filtered[j].AIPriority
+		return lessV7SignalPriority(filtered[i], filtered[j])
 	})
 	return filtered
 }
