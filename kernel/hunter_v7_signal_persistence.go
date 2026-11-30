@@ -41,12 +41,27 @@ func BuildHunterV7SignalRecordsTagged(signals []local.V7SignalOutput, candidates
 				rec.BlockedGate = cc.V7Readiness.BlockedGate
 			}
 		} else {
-			rec.Tier = ""
+			// U17b: a router-dropped row is REJECTED with its exact
+			// first-failing-stage reason — ExecutionTier is never blank.
+			// Precedence: the risk/liquidity Filtered label first (those
+			// rows were already dead before routing), then the exact
+			// router stage reason, then the kernel direction filter,
+			// then the legacy fallback label.
 			if sig.Status == local.V7StatusFiltered {
 				rec.Tier = string(local.V7ReadinessRejected)
 				rec.TierReason = "router_filtered"
 				rec.BlockedGate = "router_filtered"
+			} else if reason, ok := opts.RouterDropReasons[local.V7RouterDropKey(sig)]; ok {
+				rec.Tier = string(local.V7ReadinessRejected)
+				rec.TierReason = reason
+				rec.BlockedGate = reason
+			} else if opts.HunterDirection != "" && opts.HunterDirection != "BOTH" && (sig.Direction == "" || string(sig.Direction) != opts.HunterDirection) {
+				rec.Tier = string(local.V7ReadinessRejected)
+				rec.TierReason = string(local.V7RouterDropDirectionFiltered)
+				rec.BlockedGate = string(local.V7RouterDropDirectionFiltered)
 			} else {
+				rec.Tier = string(local.V7ReadinessRejected)
+				rec.TierReason = "router_priority_filtered"
 				rec.BlockedGate = "router_priority_filtered"
 			}
 		}

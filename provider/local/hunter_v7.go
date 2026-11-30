@@ -114,6 +114,7 @@ func ScoreHunterV7Detailed(snap *datafetch.Snapshot, cfg V7Config) V7ScoreResult
 	result.RawSignals = rawSignals
 	result.Signals = signals
 	result.PotentialPool = potentialPool
+	result.DroppedSignals = route.DroppedSignals
 	result.Attribution = buildV7AttributionSummary(universe, rawSignals, signals)
 	log.Printf("📊 Hunter v7 attribution: universe=%d pools=%v setups=%v status=%v quality=%v output=%v",
 		result.Attribution.UniverseTotal,

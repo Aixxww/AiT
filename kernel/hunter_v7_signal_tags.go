@@ -19,6 +19,15 @@ type HunterV7RecordTagOptions struct {
 	// PayloadVersion is the prompt payload version (#111 S2): "" reads as
 	// store.V7PayloadVersionLegacy.
 	PayloadVersion string
+	// RouterDropReasons maps V7RouterDropKey(signal) -> exact router drop
+	// reason (U17b). Nil/empty = no attribution available; the legacy
+	// fallback in BuildHunterV7SignalRecordsTagged still eliminates BLANK.
+	RouterDropReasons map[string]string
+	// HunterDirection is the configured assembly direction (U17b): "" or
+	// "BOTH" means no direction filtering. When set to LONG/SHORT, a
+	// survivor whose direction mismatches is stamped
+	// router_direction_filtered — mirroring AssembleHunterV7CandidateCoins.
+	HunterDirection string
 }
 
 // DefaultHunterV7RecordTagOptions is the option set with every default.

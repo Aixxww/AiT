@@ -70,8 +70,14 @@ func hunterV7CandidateStateCode(c CandidateCoin, tier string) string {
 }
 
 // hunterV7SignalStateCode is the state code of a router signal at the
-// given tier (the persisted record's tier).
+// given tier (the persisted record's tier). U17b: persisted records always
+// carry a tier (router-dropped rows are REJECTED), so an empty tier renders
+// as REJECTED here, never "-". (hunterV7StateCode itself keeps "-" for a
+// fully-empty fields struct; see TestS4StateCodeT2AndEmpty.)
 func hunterV7SignalStateCode(s local.V7SignalOutput, tier string) string {
+	if tier == "" {
+		tier = "REJECTED"
+	}
 	return hunterV7StateCode(hunterV7StateCodeFields{
 		Symbol: s.Symbol, Direction: string(s.Direction), SetupType: string(s.SetupType), Regime: string(s.MarketRegime),
 		AIPriority: s.AIPriority, Setup: s.SetupScore, Timing: s.TimingScore, RegimeFit: s.RegimeFitScore,
