@@ -415,21 +415,48 @@ func buildSymbolContext(sym string, ss *datafetch.SymbolSnapshot, snap *datafetc
 		ctx.CurrentPrice = ss.Price
 	}
 
-	// Compute 1h/4h change
-	if bars1h, ok := klines["1h"]; ok && len(bars1h) >= 2 {
-		kb1h := datafetchKlinesToKlineBar(bars1h)
-		first := kb1h[len(kb1h)-2].Close
-		last := kb1h[len(kb1h)-1].Close
-		if first > 0 {
-			ctx.Change1h = (last - first) / first * 100
+	// Compute 1h/4h change (U18a: ROLLING windows, not clock-bar returns.
+	// The pre-U18a code divided the still-forming clock-hour bar's close by
+	// the previous hour's close, so at :06 "Change1h" was a 6-minute return:
+	// understated ~10x early in the hour, sometimes wrong-signed. Change1h is
+	// now the trailing-60m close-to-close return over 15m bars (4 intervals);
+	// Change4h is the trailing-4h close-to-close return over 1h bars (4
+	// intervals). The legacy clock-bar formulas remain only as fallbacks for
+	// symbols whose finer-timeframe klines are absent.)
+	change1hSet := false
+	if bars15m, ok := klines["15m"]; ok && len(bars15m) >= 5 {
+		kb15m := datafetchKlinesToKlineBar(bars15m)
+		if chg, ok := v7RollingChangePct(kb15m, 4); ok {
+			ctx.Change1h = chg
+			change1hSet = true
 		}
 	}
-	if bars4h, ok := klines["4h"]; ok && len(bars4h) >= 2 {
-		kb4h := datafetchKlinesToKlineBar(bars4h)
-		first := kb4h[len(kb4h)-2].Close
-		last := kb4h[len(kb4h)-1].Close
-		if first > 0 {
-			ctx.Change4h = (last - first) / first * 100
+	if !change1hSet {
+		if bars1h, ok := klines["1h"]; ok && len(bars1h) >= 2 {
+			kb1h := datafetchKlinesToKlineBar(bars1h)
+			first := kb1h[len(kb1h)-2].Close
+			last := kb1h[len(kb1h)-1].Close
+			if first > 0 {
+				ctx.Change1h = (last - first) / first * 100
+			}
+		}
+	}
+	change4hSet := false
+	if bars1h, ok := klines["1h"]; ok && len(bars1h) >= 5 {
+		kb1h := datafetchKlinesToKlineBar(bars1h)
+		if chg, ok := v7RollingChangePct(kb1h, 4); ok {
+			ctx.Change4h = chg
+			change4hSet = true
+		}
+	}
+	if !change4hSet {
+		if bars4h, ok := klines["4h"]; ok && len(bars4h) >= 2 {
+			kb4h := datafetchKlinesToKlineBar(bars4h)
+			first := kb4h[len(kb4h)-2].Close
+			last := kb4h[len(kb4h)-1].Close
+			if first > 0 {
+				ctx.Change4h = (last - first) / first * 100
+			}
 		}
 	}
 
@@ -441,21 +468,25 @@ func buildSymbolContext(sym string, ss *datafetch.SymbolSnapshot, snap *datafetc
 	ctx.VolumeBurst15m = symbolKlineVolumeBurst(ss, "15m", V7VolumeBurst15mLookback)
 	ctx.VolumeBurst1h = symbolKlineVolumeBurst(ss, "1h", 24)
 
-	// Range expansion: latest 1h true range / median of last 20 1h true ranges
+	// Range expansion (U18a: the numerator is the ROLLING 60m range —
+	// max(high)-min(low) across the last 4 15m bars — instead of the
+	// still-forming clock-hour bar's true range. The denominator, the
+	// median of the prior 1h true ranges, is unchanged from the pre-U18a
+	// definition. The legacy numerator remains as a fallback for symbols
+	// with fewer than 4 15m bars.)
 	if bars1h, ok := klines["1h"]; ok && len(bars1h) >= 5 {
 		kb1h := datafetchKlinesToKlineBar(bars1h)
-		latestTR := trueRange(kb1h[len(kb1h)-1], kb1h[len(kb1h)-2])
-		lookback := 20
-		if len(kb1h)-1 < lookback {
-			lookback = len(kb1h) - 1
-		}
-		if lookback >= 3 {
-			var trs []float64
-			for i := len(kb1h) - lookback; i < len(kb1h)-1; i++ {
-				trs = append(trs, trueRange(kb1h[i], kb1h[i-1]))
+		rangeExpSet := false
+		if bars15m, ok := klines["15m"]; ok && len(bars15m) >= 4 {
+			kb15m := datafetchKlinesToKlineBar(bars15m)
+			if re, ok := v7RollingRangeExpansion1h(kb15m, kb1h); ok {
+				ctx.RangeExpansion1h = re
+				rangeExpSet = true
 			}
-			medianTR := medianFloat64(trs)
-			if medianTR > 0 {
+		}
+		if !rangeExpSet {
+			if medianTR, ok := v7MedianTrueRange1h(kb1h); ok {
+				latestTR := trueRange(kb1h[len(kb1h)-1], kb1h[len(kb1h)-2])
 				ctx.RangeExpansion1h = latestTR / medianTR
 			}
 		}
@@ -918,6 +949,69 @@ func trueRange(bar, prev klineBar) float64 {
 	hc := math.Abs(bar.High - prev.Close)
 	lc := math.Abs(bar.Low - prev.Close)
 	return math.Max(hl, math.Max(hc, lc))
+}
+
+// v7RollingChangePct returns the close-to-close percent change across the
+// last `intervals` bars: (close[last] - close[last-intervals]) /
+// close[last-intervals] * 100. ok=false when there are not enough bars or
+// the anchor close is not positive. (U18a rolling-window features.)
+func v7RollingChangePct(bars []klineBar, intervals int) (float64, bool) {
+	if intervals <= 0 || len(bars) <= intervals {
+		return 0, false
+	}
+	anchor := bars[len(bars)-1-intervals].Close
+	last := bars[len(bars)-1].Close
+	if anchor <= 0 {
+		return 0, false
+	}
+	return (last - anchor) / anchor * 100, true
+}
+
+// v7MedianTrueRange1h returns the median 1h true range over the
+// RangeExpansion1h denominator window: TRs of the bars before the last
+// one, up to 20. This is exactly the pre-U18a denominator definition.
+// ok=false when the window has fewer than 3 bars or the median is <= 0.
+func v7MedianTrueRange1h(kb1h []klineBar) (float64, bool) {
+	lookback := 20
+	if len(kb1h)-1 < lookback {
+		lookback = len(kb1h) - 1
+	}
+	if lookback < 3 {
+		return 0, false
+	}
+	trs := make([]float64, 0, lookback)
+	for i := len(kb1h) - lookback; i < len(kb1h)-1; i++ {
+		trs = append(trs, trueRange(kb1h[i], kb1h[i-1]))
+	}
+	medianTR := medianFloat64(trs)
+	if medianTR <= 0 {
+		return 0, false
+	}
+	return medianTR, true
+}
+
+// v7RollingRangeExpansion1h returns the rolling 60m range — max(high) -
+// min(low) across the last 4 15m bars — divided by the median 1h true
+// range (v7MedianTrueRange1h). (U18a.)
+func v7RollingRangeExpansion1h(kb15m, kb1h []klineBar) (float64, bool) {
+	if len(kb15m) < 4 {
+		return 0, false
+	}
+	medianTR, ok := v7MedianTrueRange1h(kb1h)
+	if !ok {
+		return 0, false
+	}
+	window := kb15m[len(kb15m)-4:]
+	hi, lo := window[0].High, window[0].Low
+	for _, b := range window[1:] {
+		if b.High > hi {
+			hi = b.High
+		}
+		if b.Low < lo {
+			lo = b.Low
+		}
+	}
+	return (hi - lo) / medianTR, true
 }
 
 // medianFloat64 returns the median of a float64 slice (copies and sorts).
