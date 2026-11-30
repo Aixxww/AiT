@@ -3,6 +3,8 @@ package kernel
 import (
 	"strings"
 	"testing"
+
+	"github.com/Aixxww/AiT/store"
 )
 
 // F06: one invalid decision must not void the batch, and validation failures
@@ -16,7 +18,7 @@ const f06Response = "<reasoning>r</reasoning><decision>```json\n[" +
 
 func TestF06InvalidDecisionDemotedBatchKept(t *testing.T) {
 	priceMap := map[string]float64{"BBBUSDT": 100, "CCCUSDT": 100}
-	fd, err := parseFullDecisionResponse(f06Response, 10000, 20, 10, 10, 1.5, nil, false, priceMap, FixedDecisionRRFloor(1.5), 0)
+	fd, err := parseFullDecisionResponse(f06Response, 10000, 20, 10, 10, 1.5, nil, false, priceMap, FixedDecisionRRFloor(1.5), 0, store.DefaultV7FeeNetCostPct)
 	if err != nil {
 		t.Fatalf("validation failure must not be returned as an error, got %v", err)
 	}
@@ -29,10 +31,10 @@ func TestF06InvalidDecisionDemotedBatchKept(t *testing.T) {
 	b := fd.Decisions[1]
 	if b.Action != "wait" || b.RejectedAction != "open_long" || b.BlockedReasonCode != "backend_guard_risk" ||
 		b.BlockedSignalSymbol != "BBBUSDT" || !strings.Contains(b.ValidatorRejection, "risk/reward") {
-		t.Fatalf("RR 0.5 open must be demoted to wait with audit fields, got %+v", b)
+		t.Fatalf("gross RR 0.5 (fee-net ≈0.40) open must be demoted to wait with audit fields, got %+v", b)
 	}
 	if fd.Decisions[2].Action != "open_long" || fd.Decisions[2].ValidatorRejection != "" {
-		t.Fatalf("valid open (RR 2.0 vs min 1.5) must survive, got %+v", fd.Decisions[2])
+		t.Fatalf("valid open (fee-net RR ≈1.79, gross 2.0, vs min 1.5) must survive, got %+v", fd.Decisions[2])
 	}
 }
 
@@ -41,7 +43,7 @@ func TestF06HunterV7BadWaitCodeDemotedNotFatal(t *testing.T) {
 		`{"symbol":"AAAUSDT","action":"wait","blocked_reason_code":"taker_weak","reasoning":"echo"},` +
 		`{"symbol":"BBBUSDT","action":"wait","blocked_reason_code":"rr_insufficient","reasoning":"ok"}` +
 		"]\n```</decision>"
-	fd, err := parseFullDecisionResponse(resp, 10000, 20, 10, 10, 1.5, nil, true, nil, FixedDecisionRRFloor(1.5), 0)
+	fd, err := parseFullDecisionResponse(resp, 10000, 20, 10, 10, 1.5, nil, true, nil, FixedDecisionRRFloor(1.5), 0, store.DefaultV7FeeNetCostPct)
 	if err != nil {
 		t.Fatalf("bad wait code must not be fatal, got %v", err)
 	}
@@ -58,7 +60,7 @@ func TestF06NoJSONKeepsExistingSafeWait(t *testing.T) {
 	// #94 / AUD-B1 changed the pre-F06 fallback: a response without a JSON
 	// array is no longer an ALL/wait fallback but an AI failure
 	// (no_structured_decision). It is still not a validator rejection.
-	fd, err := parseFullDecisionResponse("no json here", 10000, 20, 10, 10, 1.5, nil, true, nil, FixedDecisionRRFloor(1.5), 0)
+	fd, err := parseFullDecisionResponse("no json here", 10000, 20, 10, 10, 1.5, nil, true, nil, FixedDecisionRRFloor(1.5), 0, store.DefaultV7FeeNetCostPct)
 	if err == nil || AIFailureReason(err) != AIFailureNoStructuredDecision {
 		t.Fatalf("expected no_structured_decision, got %v / %+v", err, fd)
 	}

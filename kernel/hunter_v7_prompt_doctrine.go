@@ -47,6 +47,10 @@ type hunterV7DoctrineInputs struct {
 	MaxDriftPct  float64
 	MinRR        float64
 	Protector    store.ProtectorConfig
+	// FeeNetCostPct is the strategy's effective OD-2 round-trip cost
+	// (fraction of entry) behind the fee-net RR floor (U22), resolved
+	// like the outcome tracker's; rendered into the doctrine as {FEE_PCT}.
+	FeeNetCostPct float64
 	// AnatomyBars is v7_prompt.anatomy_bars (#111 S5; 0 = off, no doctrine line).
 	AnatomyBars int
 	// ConditionalEntryEnabled is v7_conditional_entry.enabled (U12 / P1-3).
@@ -62,11 +66,16 @@ func (e *StrategyEngine) hunterV7DoctrineInputs() hunterV7DoctrineInputs {
 	condEnabled := e.config != nil && e.config.CoinSource.Hunter != nil &&
 		e.config.CoinSource.Hunter.V7ConditionalEntry != nil &&
 		e.config.CoinSource.Hunter.V7ConditionalEntry.Enabled
+	var outcomeTags *store.V7OutcomeTagConfig
+	if e.config != nil && e.config.CoinSource.Hunter != nil {
+		outcomeTags = e.config.CoinSource.Hunter.V7OutcomeTags
+	}
 	return hunterV7DoctrineInputs{
 		MaxTPMovePct:            maxTPMovePct,
 		MinSLMovePct:            minSLMovePct,
 		MaxDriftPct:             maxDriftPct,
 		MinRR:                   minRR,
+		FeeNetCostPct:           store.EffectiveV7OutcomeTags(outcomeTags).FeeNetCostPct,
 		Protector:               store.EffectiveProtector(e.config.RiskControl.Protector),
 		AnatomyBars:             e.hunterV7PromptConfig().AnatomyBars,
 		ConditionalEntryEnabled: condEnabled,
@@ -219,6 +228,7 @@ func hunterV7DoctrinePrompt(lang Language, in hunterV7DoctrineInputs) string {
 	p := in.Protector
 	r := strings.NewReplacer(
 		"{MIN_RR}", doctrinePct(in.MinRR),
+		"{FEE_PCT}", doctrinePct(in.FeeNetCostPct*100),
 		"{TP_CAP}", doctrinePct(in.MaxTPMovePct),
 		"{MIN_SL}", doctrinePct(in.MinSLMovePct),
 		"{DRIFT}", doctrinePct(in.MaxDriftPct),
@@ -284,7 +294,7 @@ const hunterV7DoctrineZH = `
 ## §4 风险与仓位
 - confidence >=85 仅当 must_confirm 逐条可见、confirmation_summary.passed_review=true，且 take_profit 之前没有已展示的价位（targets、recent_high3 / recent_low3）；否则 <=84。
 - 放行档位决定仓位：正常仓（证据链完整 + 强流）按你的 confidence 取 Position Sizing 对应档；保守仓（reduce_size 语义、泛化门候选、position_size_hint=small_size_or_wait_pullback）与现场复核后开仓（REVIEWABLE 缺口由本轮数据补足）取该档下限；其余 wait。wait_pullback_price_too_far_from_entry_zone 禁止现价开。
-- 几何在开仓前一次算清：先按后端 cap 折算 take_profit（long=min(TP, price×(1+{TP_CAP}%))，short=max(TP, price×(1-{TP_CAP}%))），再用 capped TP 与 stop_loss 重算 effective_rr；低于 {MIN_RR} 即 wait + rr_insufficient，不得用未封顶的远端 TP 论证开仓。高波动山寨以最近有效目标（TP0/近端 TP1）为 take_profit。
+- 几何在开仓前一次算清：先按后端 cap 折算 take_profit（long=min(TP, price×(1+{TP_CAP}%))，short=max(TP, price×(1-{TP_CAP}%))），再用 capped TP 与 stop_loss 重算 effective_rr，并按费净口径调整：effective_rr = (reward% − {FEE_PCT}) / (risk% + {FEE_PCT})（reward%、risk% 均为占入场价的百分比，{FEE_PCT} 为往返成本占入场价的百分比）；低于 {MIN_RR} 即 wait + rr_insufficient，不得用未封顶的远端 TP 论证开仓。高波动山寨以最近有效目标（TP0/近端 TP1）为 take_profit。
 - 止损：目标距离 ≥ {SL_BUFFER}%（最低 {MIN_SL}% + {DRIFT}% 入场漂移），避免漂移击穿后端下限。若唯一 blocker 是止损距离，且结构失效位未破、确认已过、cap 内 RR 仍通过：把止损放宽到该缓冲（绝不低于最低值 +0.10%），按 RR 重算 TP，缩仓开出；修复后仍不通过才输出 backend_guard_risk。
 - TP0 与追踪由后端保护器执行，你不需要也不能手动追踪：tp0_price 存在时是第一保护目标，保护器在 TP0 平掉 {P_TP0_PCT}% 仓位并把剩余止损移到保本 +{P_BE_BUF}%；{P_TRAIL}。take_profit_plan 里的减仓区间与 trailing_basis 只是计划参考，不是保护器的执行方式。
 - 账户回撤只影响仓位、重复交易冷却与同币冷却，绝不构成全局 wait。
@@ -321,7 +331,7 @@ Funnel: audit every EXECUTABLE first; REVIEWABLE only after all EXECUTABLE are b
 ## S4 Risk And Sizing
 - Confidence >=85 only if every must_confirm is visible, confirmation_summary.passed_review=true and no shown level (targets, recent_high3 / recent_low3) sits before your take_profit; otherwise <=84.
 - Release grades set size: normal (complete evidence + strong flow) uses the Position Sizing band for your confidence; conservative (reduce_size semantics, generic-floor candidates, position_size_hint=small_size_or_wait_pullback) and open-after-live-recheck (REVIEWABLE gaps settled by this cycle's data) use the low end of that band; anything else waits. wait_pullback_price_too_far_from_entry_zone forbids market entry.
-- Geometry, computed once before any open: cap take_profit first (long=min(TP, price*(1+{TP_CAP}%)), short=max(TP, price*(1-{TP_CAP}%))), then recompute effective_rr from the capped TP and stop_loss; below {MIN_RR} means wait + rr_insufficient, and an uncapped far TP never justifies an open. High-volatility alts target the nearest effective TP (TP0/near TP1).
+- Geometry, computed once before any open: cap take_profit first (long=min(TP, price*(1+{TP_CAP}%)), short=max(TP, price*(1-{TP_CAP}%))), then recompute effective_rr from the capped TP and stop_loss, fee-net: effective_rr = (reward% - {FEE_PCT}) / (risk% + {FEE_PCT}), where reward% and risk% are percentages of the entry price and {FEE_PCT} is the round-trip cost as a percentage of entry; below {MIN_RR} means wait + rr_insufficient, and an uncapped far TP never justifies an open. High-volatility alts target the nearest effective TP (TP0/near TP1).
 - Stop: aim for a distance >= {SL_BUFFER}% (the {MIN_SL}% minimum plus {DRIFT}% entry drift) so drift cannot break the backend minimum. When the only blocker is stop distance and structure is unbroken, confirmations passed, and capped RR still passes: widen the stop toward that buffer (never below minimum+0.10%), recompute TP from RR, and open smaller; output backend_guard_risk only if the repaired geometry still fails.
 - TP0 and trailing are executed by the backend protector; you neither need to nor can trail manually: when tp0_price exists it is the first protection target, where the protector closes {P_TP0_PCT}% of the position and moves the remainder's stop to breakeven +{P_BE_BUF}%; {P_TRAIL}. The reduce range and trailing_basis in take_profit_plan are planning hints, not how the protector executes.
 - Account drawdown affects only sizing, repeat-trade cooldown and same-symbol cooldown — never a global wait.

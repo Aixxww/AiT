@@ -97,9 +97,19 @@ func assertRRVerdictInternallyConsistent(t *testing.T, rec store.HunterV7RRVerdi
 	if rec.BestTargetIndex != bestIdx {
 		t.Fatalf("best_target_index = %d, recomputed %d", rec.BestTargetIndex, bestIdx)
 	}
-	recomputedRR := bestReward / wantEffRisk
+	// U22: gross_capped_rr keeps the price-only value; capped_rr is the
+	// fee-net verdict value under the recorded effective cost.
+	recomputedGross := bestReward / wantEffRisk
+	if math.Abs(rec.GrossCappedRR-recomputedGross) > 1e-9 {
+		t.Fatalf("gross_capped_rr = %.12f, recomputed %.12f", rec.GrossCappedRR, recomputedGross)
+	}
+	if rec.FeeNetCostPct <= 0 {
+		t.Fatalf("fee_net_cost_pct must record the effective cost, got %v", rec.FeeNetCostPct)
+	}
+	feePct := rec.FeeNetCostPct * 100
+	recomputedRR := (bestReward - feePct) / (wantEffRisk + feePct)
 	if math.Abs(rec.CappedRR-recomputedRR) > 1e-9 {
-		t.Fatalf("capped_rr = %.12f, recomputed %.12f", rec.CappedRR, recomputedRR)
+		t.Fatalf("capped_rr = %.12f, recomputed fee-net %.12f", rec.CappedRR, recomputedRR)
 	}
 	if rec.CappedRR >= rec.MinRRFloor {
 		t.Fatalf("infeasible verdict must have capped_rr (%.6f) < min_rr_floor (%.6f)", rec.CappedRR, rec.MinRRFloor)

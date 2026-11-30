@@ -38,7 +38,7 @@ func TestDisplacementUsesLaterTargetForRRRepair(t *testing.T) {
 	if sig == nil {
 		t.Fatal("expected displacement signal")
 	}
-	applyDisplacementRRFloor(sig, ctx, 1.5) // the router pass, at the floor the fixture was built for
+	applyDisplacementRRFloor(sig, ctx, 1.5, 0) // the router pass, at the floor the fixture was built for
 	if containsString(sig.RiskTags, "displacement_rr_insufficient") {
 		t.Fatalf("unexpected rr rejection after repair: tags=%+v targets=%+v invalidation=%+v", sig.RiskTags, sig.Targets, sig.Invalidation)
 	}
@@ -48,11 +48,11 @@ func TestDisplacementUsesLaterTargetForRRRepair(t *testing.T) {
 	if !containsString(sig.ReasonCodes, "displacement_extension_rr_valid") {
 		t.Fatalf("missing repair reason: %+v", sig.ReasonCodes)
 	}
-	rr, ok := displacementBestRR(sig, ctx)
+	rr, ok := displacementBestRR(sig, ctx, 0)
 	if !ok || rr < 1.5 {
 		t.Fatalf("best rr %.2f ok=%v, want >= 1.5", rr, ok)
 	}
-	firstRR := displacementTargetRR(sig, ctx, sig.Targets[0].Price)
+	firstRR := displacementTargetRR(sig, ctx, sig.Targets[0].Price, 0)
 	if firstRR >= 1.5 {
 		t.Fatalf("test fixture should require later target, first rr %.2f", firstRR)
 	}
@@ -72,7 +72,7 @@ func TestDisplacementStillRejectsInfeasibleGeometry(t *testing.T) {
 		Targets:      []V7Target{{Price: 103}, {Price: 104}},
 	}
 
-	if displacementRRValid(sig, ctx, DefaultV7Config().EffectiveMinRR()) {
+	if displacementRRValid(sig, ctx, DefaultV7Config().EffectiveMinRR(), 0) {
 		t.Fatal("expected insufficient RR to remain invalid")
 	}
 }

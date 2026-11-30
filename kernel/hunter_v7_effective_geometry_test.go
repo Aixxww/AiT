@@ -27,8 +27,12 @@ func TestEffectiveGeometryDefaults(t *testing.T) {
 	}
 }
 
-// Behavioural check: an RR just above the reported floor passes the
-// backend RR check, just below fails, for both stacks.
+// Behavioural check: a fee-net RR just above the reported floor passes
+// the backend RR check, just below fails, for both stacks. U22: the
+// fixtures are constructed fee-net (risk 2.0%, at the native stop floor
+// so nothing is widened; fee 0.15 points): reward = net*(2.0+0.15)+0.15.
+// (At rrCoin's 2.5% stop the 4.0% TP cap would put the native 1.5 floor
+// out of fee-net reach entirely: max (4.0-0.15)/(2.5+0.15) = 1.45.)
 func TestEffectiveGeometryFloorsMatchTierRule(t *testing.T) {
 	g := defaultGeometry() // native 1.5, T2 1.2
 	e := HunterV7EffectiveGeometryOf(g)
@@ -36,11 +40,11 @@ func TestEffectiveGeometryFloorsMatchTierRule(t *testing.T) {
 		stack string
 		floor float64
 	}{{"", e.NativeMinRR}, {local.V7StackT2, e.T2MinRR}} {
-		if r := hunterV7BackendCappedRRWaitReason(rrCoin(c.stack, (c.floor+0.05)*2.5), g); r != "" {
-			t.Fatalf("stack %q: RR above the reported floor %.2f failed: %s", c.stack, c.floor, r)
+		if r := hunterV7BackendCappedRRWaitReason(stopCoin(c.stack, 2.0, (c.floor+0.05)*2.15+0.15), g); r != "" {
+			t.Fatalf("stack %q: fee-net RR above the reported floor %.2f failed: %s", c.stack, c.floor, r)
 		}
-		if r := hunterV7BackendCappedRRWaitReason(rrCoin(c.stack, (c.floor-0.05)*2.5), g); r != "backend_rr_infeasible" {
-			t.Fatalf("stack %q: RR below the reported floor %.2f passed", c.stack, c.floor)
+		if r := hunterV7BackendCappedRRWaitReason(stopCoin(c.stack, 2.0, (c.floor-0.05)*2.15+0.15), g); r != "backend_rr_infeasible" {
+			t.Fatalf("stack %q: fee-net RR below the reported floor %.2f passed", c.stack, c.floor)
 		}
 	}
 }

@@ -156,8 +156,25 @@ type hunterV7BackendCappedRRResult struct {
 	bestTargetRaw    float64
 	bestTargetCapped bool
 
-	rr float64
-	ok bool
+	rr float64 // U22: fee-net RR — the verdict value every floor comparison uses
+	// grossRR is the pre-U22 price-only RR (bestRewardPct / effectiveRiskPct),
+	// retained for diagnostics and persisted as gross_capped_rr.
+	grossRR       float64
+	feeNetCostPct float64 // effective OD-2 cost applied (fraction of entry)
+	feePctPoints  float64 // feeNetCostPct in percentage points of the reference price
+	ok            bool
+}
+
+// hunterV7GeometryFeeNetCostPct resolves the effective OD-2 round-trip
+// cost for a geometry: the strategy's configured value when the geometry
+// carries one, else store.DefaultV7FeeNetCostPct — the exact fallback
+// store.EffectiveV7OutcomeTags (and therefore the outcome tracker)
+// applies to an unset fee_net_cost_pct.
+func hunterV7GeometryFeeNetCostPct(geometry HunterV7ExecutionGeometry) float64 {
+	if geometry.FeeNetCostPct > 0 {
+		return geometry.FeeNetCostPct
+	}
+	return store.DefaultV7FeeNetCostPct
 }
 
 // hunterV7BackendCappedRREval is the single implementation shared by
@@ -259,7 +276,16 @@ func hunterV7BackendCappedRREval(coin CandidateCoin, geometry HunterV7ExecutionG
 	if bestRewardPct <= 0 {
 		return res
 	}
-	res.rr = bestRewardPct / effectiveRiskPct
+	res.grossRR = bestRewardPct / effectiveRiskPct
+	// U22: the live floor is evaluated fee-net, under the same OD-2
+	// convention as the outcome tracker (store.V7FeeNetRRAtTP1): the
+	// round-trip cost is deducted from the reward and added to the risk,
+	// both in percentage points of the reference price (dividing the
+	// helper's absolute terms by E). With no cap/floor binding this is
+	// exactly V7FeeNetRRAtTP1(price, invalidation, bestTarget, cost).
+	res.feeNetCostPct = hunterV7GeometryFeeNetCostPct(geometry)
+	res.feePctPoints = res.feeNetCostPct * 100
+	res.rr = (bestRewardPct - res.feePctPoints) / (effectiveRiskPct + res.feePctPoints)
 	res.ok = true
 	return res
 }
@@ -314,10 +340,12 @@ func buildHunterV7RRVerdictRecord(coin CandidateCoin, geometry HunterV7Execution
 		BestTargetRawRewardPct: res.bestTargetRaw,
 		BestTargetCapped:       res.bestTargetCapped,
 
-		CappedRR:   res.rr,
-		MinRRFloor: res.minRR,
-		OK:         res.ok,
-		Reason:     reason,
+		CappedRR:      res.rr,
+		GrossCappedRR: res.grossRR,
+		FeeNetCostPct: res.feeNetCostPct,
+		MinRRFloor:    res.minRR,
+		OK:            res.ok,
+		Reason:        reason,
 
 		ResolvedMinRR:        res.resolvedMinRR,
 		ResolvedMinSLMovePct: res.resolvedMinSL,

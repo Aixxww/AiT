@@ -1416,6 +1416,23 @@ func (at *AutoTrader) decisionMinRiskRewardRatio(decision *kernel.Decision) floa
 	return at.resolved().MinRR
 }
 
+// hunterV7FeeNetCostPct is the strategy's effective OD-2 round-trip
+// cost (fraction of the entry price) for fee-net RR at the executor
+// (U22). It resolves exactly like the outcome tracker's setup
+// (auto_trader.go): store.EffectiveV7OutcomeTags over
+// CoinSource.Hunter.V7OutcomeTags, so an unset fee_net_cost_pct falls
+// back to store.DefaultV7FeeNetCostPct.
+func (at *AutoTrader) hunterV7FeeNetCostPct() float64 {
+	if at == nil || at.config.StrategyConfig == nil {
+		return store.DefaultV7FeeNetCostPct
+	}
+	var tags *store.V7OutcomeTagConfig
+	if hunter := at.config.StrategyConfig.CoinSource.Hunter; hunter != nil {
+		tags = hunter.V7OutcomeTags
+	}
+	return store.EffectiveV7OutcomeTags(tags).FeeNetCostPct
+}
+
 func (at *AutoTrader) repairHunterV7RiskReward(decision *kernel.Decision, currentPrice float64, side string) bool {
 	if decision == nil || currentPrice <= 0 || decision.StopLoss <= 0 || decision.TakeProfit <= 0 {
 		return false
@@ -1440,12 +1457,19 @@ func (at *AutoTrader) repairHunterV7RiskReward(decision *kernel.Decision, curren
 	if riskDistance <= 0 || rewardDistance <= 0 {
 		return false
 	}
-	ratio := rewardDistance / riskDistance
+	// U22: the executor's RR check is fee-net, under the same OD-2
+	// convention as the kernel gate and the outcome tracker
+	// (store.V7FeeNetRRAtTP1): the round-trip cost is deducted from the
+	// reward distance and added to the risk distance.
+	fee := currentPrice * at.hunterV7FeeNetCostPct()
+	ratio := (rewardDistance - fee) / (riskDistance + fee)
 	if ratio >= minRR {
 		return false
 	}
 
-	requiredReward := riskDistance * (minRR + 0.03)
+	// The reward distance whose fee-net RR reaches the floor (+ buffer):
+	// (R - fee) / (risk + fee) = minRR + 0.03.
+	requiredReward := (minRR+0.03)*(riskDistance+fee) + fee
 	maxMovePct := at.decisionMaxTakeProfitPriceMovePct(decision)
 	maxReward := math.Inf(1)
 	if maxMovePct > 0 {
@@ -1462,7 +1486,7 @@ func (at *AutoTrader) repairHunterV7RiskReward(decision *kernel.Decision, curren
 	case "short":
 		decision.TakeProfit = currentPrice - requiredReward
 	}
-	logger.Infof("  🛠️ [HUNTER V7 PREFLIGHT] %s RR %.2f < %.2f; adjusting take_profit %.8f → %.8f",
+	logger.Infof("  🛠️ [HUNTER V7 PREFLIGHT] %s fee-net RR %.2f < %.2f; adjusting take_profit %.8f → %.8f",
 		decision.Symbol, ratio, minRR, oldTP, decision.TakeProfit)
 	return true
 }

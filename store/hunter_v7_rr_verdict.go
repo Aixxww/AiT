@@ -51,10 +51,12 @@ type HunterV7RRVerdictRecord struct {
 	BestTargetRawRewardPct float64 `gorm:"column:best_target_raw_reward_pct" json:"best_target_raw_reward_pct"`
 	BestTargetCapped       bool    `gorm:"column:best_target_capped" json:"best_target_capped"`
 
-	CappedRR   float64 `gorm:"column:capped_rr" json:"capped_rr"`
-	MinRRFloor float64 `gorm:"column:min_rr_floor" json:"min_rr_floor"`
-	OK         bool    `gorm:"column:ok" json:"ok"`
-	Reason     string  `gorm:"column:reason;not null;index:idx_v7rr_reason" json:"reason"`
+	CappedRR      float64 `gorm:"column:capped_rr" json:"capped_rr"`               // U22: fee-net capped RR (the verdict value)
+	GrossCappedRR float64 `gorm:"column:gross_capped_rr" json:"gross_capped_rr"`   // U22: pre-fee capped RR, diagnostics only
+	FeeNetCostPct float64 `gorm:"column:fee_net_cost_pct" json:"fee_net_cost_pct"` // U22: effective OD-2 cost used; 0 marks a pre-U22 gross row
+	MinRRFloor    float64 `gorm:"column:min_rr_floor" json:"min_rr_floor"`
+	OK            bool    `gorm:"column:ok" json:"ok"`
+	Reason        string  `gorm:"column:reason;not null;index:idx_v7rr_reason" json:"reason"`
 
 	ResolvedMinRR        float64 `gorm:"column:resolved_min_rr" json:"resolved_min_rr"`
 	ResolvedMinSLMovePct float64 `gorm:"column:resolved_min_sl_move_pct" json:"resolved_min_sl_move_pct"`

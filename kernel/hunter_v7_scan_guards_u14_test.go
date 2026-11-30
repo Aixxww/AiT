@@ -509,7 +509,11 @@ func TestU14_FinalizeHunterV7Tiers_ReEvaluatesAtLivePromptPrice(t *testing.T) {
 		LiquidityScore:   82,
 		RiskScore:        25,
 		EntryZone:        labZone,
-		Invalidation:     local.V7InvalidationRule{Price: scanPrice * 1.021, Reason: "structural_stop"},
+		// U22: stop at scanPrice*1.012 (was 1.021 in the run-2 fixture).
+		// At 1.021 the capped fee-net RR at the live price is 1.13 < 1.2 —
+		// the candidate now fails the fee-net floor by design, which is
+		// not what this scan-guard test exercises.
+		Invalidation:     local.V7InvalidationRule{Price: scanPrice * 1.012, Reason: "structural_stop"},
 		Targets:          []local.V7Target{{Price: scanPrice * 0.96}, {Price: scanPrice * 0.93}},
 		TP0Price:         scanPrice * 0.985,
 		TP1Price:         scanPrice * 0.96,

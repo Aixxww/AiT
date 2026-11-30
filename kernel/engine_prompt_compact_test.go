@@ -234,7 +234,7 @@ func TestBuildSystemPromptShowsEffectiveHunterV7RiskGeometry(t *testing.T) {
 		"cap take_profit first (long=min(TP, price*(1+4.00%)), short=max(TP, price*(1-4.00%)))",
 		"aim for a distance >= 2.50% (the 2.00% minimum plus 0.50% entry drift)",
 		"cap take_profit first (long=min(TP, price*(1+",
-		"recompute effective_rr from the capped TP and stop_loss; below 1.50 means wait + rr_insufficient",
+		"recompute effective_rr from the capped TP and stop_loss, fee-net: effective_rr = (reward% - 0.15) / (risk% + 0.15), where reward% and risk% are percentages of the entry price and 0.15 is the round-trip cost as a percentage of entry; below 1.50 means wait + rr_insufficient",
 		"an uncapped far TP never justifies an open",
 		"rr/effective_rr >= 1.50, backend RR is validated",
 		"do not invent a stricter structural RR",

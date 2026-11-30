@@ -133,9 +133,9 @@ func u13ExecutableSignal(symbol string, regime local.V7MarketRegime, riskTags []
 		RequiredConfirms: []string{"live_price_in_entry_zone", "taker_flow_not_flipping_against_direction"},
 		EntryZone:        local.V7PriceZone{Lower: 99.0, Upper: 101.0},
 		Invalidation:     local.V7InvalidationRule{Price: 97.5, Reason: "structural_stop"},
-		Targets:          []local.V7Target{{Price: 103.5, Reason: "tp1"}},
+		Targets:          []local.V7Target{{Price: 105.2, Reason: "tp1"}},
 		TP0Price:         102.0,
-		TP1Price:         103.5,
+		TP1Price:         105.2,
 		TP2Price:         106.0,
 		PriceCtx:         &local.V7PriceContext{Last: 100.2, Change1h: 2.5, Change4h: 4.0, Change24h: 6.0},
 		DerivativesCtx:   &local.V7DerivativesContext{TakerBuy15m: 0.62, OIChange1h: 3.0, OIChange4h: 5.0},
@@ -164,7 +164,10 @@ func TestU13_PayloadAndVerdictSurfacing_PreservesTierForLLM(t *testing.T) {
 	cfg := u11HybridConfig("en")
 	cfg.RiskControl.MinRiskRewardRatio = 1.2
 	cfg.RiskControl.MinStopLossPriceMovePct = 2.0
-	cfg.RiskControl.MaxTakeProfitPriceMovePct = 3.5
+	// U22: the fixture needs fee-net headroom — at the old 3.5 cap the
+	// best achievable fee-net RR here is (3.5-0.15)/(2.69+0.15) = 1.18,
+	// below the 1.2 floor, so the cap is 5.0 and TP1 sits inside it.
+	cfg.RiskControl.MaxTakeProfitPriceMovePct = 5.0
 
 	engine := NewStrategyEngine(cfg)
 	var recorded []store.HunterV7RegimeVetoRecord

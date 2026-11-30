@@ -76,11 +76,12 @@ func buildV7SignalPasses(universe []V7SymbolContext, regime V7MarketRegime, cfg 
 	sectorRotation := NewSectorRotationAnalyzer(universe)
 
 	minRR := cfg.EffectiveMinRR()
+	feeNetCostPct := cfg.EffectiveFeeNetCostPct() // U22: displacement floor is fee-net
 	return []v7SignalPass{
 		// First, so it sees the module's raw geometry exactly where the
 		// former in-Score check did (#138 M9).
 		{"displacement_rr_floor", func(sig *V7SignalOutput, ctx *V7SymbolContext) {
-			applyDisplacementRRFloor(sig, ctx, minRR)
+			applyDisplacementRRFloor(sig, ctx, minRR, feeNetCostPct)
 		}},
 		{"attach_context", func(sig *V7SignalOutput, ctx *V7SymbolContext) {
 			sig.ExecutionContext = ctx.ExecutionContext

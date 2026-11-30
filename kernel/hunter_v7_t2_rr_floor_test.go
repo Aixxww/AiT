@@ -33,20 +33,21 @@ func defaultGeometry() HunterV7ExecutionGeometry {
 // The assembly RR check applies the T2 floor to T2 candidates only.
 func TestBackendCappedRRUsesT2FloorForT2Only(t *testing.T) {
 	g := defaultGeometry()
-	// RR 1.3: between the T2 floor (1.2) and the native floor (1.5).
-	if r := hunterV7BackendCappedRRWaitReason(rrCoin(local.V7StackT2, 3.25), g); r != "" {
-		t.Fatalf("T2 candidate at RR 1.3 must pass the 1.2 floor, got %q", r)
+	// Fee-net RR ≈1.30 (gross 1.44): between the T2 floor (1.2) and the
+	// native floor (1.5). (U22: the backend check is fee-net.)
+	if r := hunterV7BackendCappedRRWaitReason(rrCoin(local.V7StackT2, 3.6), g); r != "" {
+		t.Fatalf("T2 candidate at fee-net RR 1.30 must pass the 1.2 floor, got %q", r)
 	}
-	if r := hunterV7BackendCappedRRWaitReason(rrCoin("", 3.25), g); r != "backend_rr_infeasible" {
+	if r := hunterV7BackendCappedRRWaitReason(rrCoin("", 3.6), g); r != "backend_rr_infeasible" {
 		t.Fatalf("native candidate at RR 1.3 must still fail the 1.5 floor, got %q", r)
 	}
-	// RR 1.1 fails the T2 floor too.
+	// Fee-net RR ≈0.98 (gross 1.1) fails the T2 floor too.
 	if r := hunterV7BackendCappedRRWaitReason(rrCoin(local.V7StackT2, 2.75), g); r != "backend_rr_infeasible" {
-		t.Fatalf("T2 candidate at RR 1.1 must fail, got %q", r)
+		t.Fatalf("T2 candidate at fee-net RR 0.98 must fail, got %q", r)
 	}
 	// Unset T2MinRR falls back to the store default, never to native 1.5.
 	g.T2MinRR = 0
-	if r := hunterV7BackendCappedRRWaitReason(rrCoin(local.V7StackT2, 3.25), g); r != "" {
+	if r := hunterV7BackendCappedRRWaitReason(rrCoin(local.V7StackT2, 3.6), g); r != "" {
 		t.Fatalf("unset T2MinRR must use the store default %.2f, got %q", store.DefaultT2MinRiskRewardRatio, r)
 	}
 }
@@ -90,20 +91,23 @@ func TestValidatorUsesSelectedCandidateRRFloor(t *testing.T) {
 	floor := hunterV7DecisionRRFloor(1.5, cands)
 	priceMap := map[string]float64{"AUSDT": 100, "BUSDT": 100}
 	mk := func(sym, id string) *Decision {
-		// risk 2% (SL 98), reward 2.6% (TP 102.6) -> RR 1.3
-		return &Decision{Symbol: sym, Action: "open_long", Leverage: 5, PositionSizeUSD: 100, StopLoss: 98, TakeProfit: 102.6,
+		// risk 2% (SL 98), reward 2.95% (TP 102.95) -> fee-net RR ≈1.30
+		// (gross 1.475), between the 1.2 T2 floor and the 1.5 strategy
+		// floor. (Pre-U22-fix this fixture used TP 102.6, gross RR 1.3;
+		// fee-net that is ≈1.14 and no longer clears the 1.2 floor.)
+		return &Decision{Symbol: sym, Action: "open_long", Leverage: 5, PositionSizeUSD: 100, StopLoss: 98, TakeProfit: 102.95,
 			Confidence: 80, Reasoning: "t", SelectedHunterV7SignalID: id}
 	}
-	if err := validateDecision(mk("AUSDT", "t2-1"), 10000, 20, 10, 10.0, 1.5, nil, priceMap, floor, 0); err != nil {
-		t.Fatalf("T2 decision at RR 1.3 must pass the 1.2 floor: %v", err)
+	if err := validateDecision(mk("AUSDT", "t2-1"), 10000, 20, 10, 10.0, 1.5, nil, priceMap, floor, 0, store.DefaultV7FeeNetCostPct); err != nil {
+		t.Fatalf("T2 decision at fee-net RR ≈1.30 must pass the 1.2 floor: %v", err)
 	}
-	if err := validateDecision(mk("BUSDT", "n-1"), 10000, 20, 10, 10.0, 1.5, nil, priceMap, floor, 0); err == nil {
-		t.Fatalf("native decision at RR 1.3 must fail the 1.5 floor")
+	if err := validateDecision(mk("BUSDT", "n-1"), 10000, 20, 10, 10.0, 1.5, nil, priceMap, floor, 0, store.DefaultV7FeeNetCostPct); err == nil {
+		t.Fatalf("native decision at fee-net RR ≈1.30 must fail the 1.5 floor")
 	}
-	if err := validateDecision(mk("AUSDT", ""), 10000, 20, 10, 10.0, 1.5, nil, priceMap, floor, 0); err == nil {
+	if err := validateDecision(mk("AUSDT", ""), 10000, 20, 10, 10.0, 1.5, nil, priceMap, floor, 0, store.DefaultV7FeeNetCostPct); err == nil {
 		t.Fatalf("decision without a signal id must keep the strategy floor")
 	}
-	if err := validateDecision(mk("AUSDT", "unknown"), 10000, 20, 10, 10.0, 1.5, nil, priceMap, floor, 0); err == nil {
+	if err := validateDecision(mk("AUSDT", "unknown"), 10000, 20, 10, 10.0, 1.5, nil, priceMap, floor, 0, store.DefaultV7FeeNetCostPct); err == nil {
 		t.Fatalf("unknown signal id must keep the strategy floor")
 	}
 }

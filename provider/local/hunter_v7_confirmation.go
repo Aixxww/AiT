@@ -130,7 +130,9 @@ func EvaluateV7Confirmations(sig *V7SignalOutput, ctx *V7SymbolContext, cfg V7Co
 	}
 	summary.StopDistancePct = v7SignalStopDistancePct(sig, price)
 	summary.RewardPct = v7SignalBestRewardPct(sig, price)
-	if rr, ok := v7SignalRiskReward(sig, price); ok {
+	// U22: summary.RR is the confirmation RR the kernel floor checks and
+	// the payload display consume, so it is fee-net (OD-2 cost).
+	if rr, ok := v7SignalRiskRewardFeeNet(sig, price, cfg.EffectiveFeeNetCostPct()); ok {
 		summary.RR = rr
 	}
 

@@ -23,6 +23,13 @@ func (e *StrategyEngine) hunterV7RouterConfig() local.V7Config {
 	v7cfg.CorrelationMaxPerTheme = resolved.CorrelationMaxPerTheme
 
 	coinSource := e.config.CoinSource
+	// U22: the router's fee-net RR cost, resolved exactly like the
+	// outcome tracker's (EffectiveV7OutcomeTags over V7OutcomeTags).
+	var outcomeTags *store.V7OutcomeTagConfig
+	if coinSource.Hunter != nil {
+		outcomeTags = coinSource.Hunter.V7OutcomeTags
+	}
+	v7cfg.FeeNetCostPct = store.EffectiveV7OutcomeTags(outcomeTags).FeeNetCostPct
 	if coinSource.Hunter != nil && coinSource.Hunter.V7T2Enabled {
 		v7cfg.T2 = hunterV7T2ModuleConfig(coinSource.Hunter)
 		if e.v7T2Store == nil {

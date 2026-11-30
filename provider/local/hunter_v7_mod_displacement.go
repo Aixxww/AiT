@@ -288,9 +288,11 @@ func displacementTargets(ctx *V7SymbolContext) []V7Target {
 	return targets
 }
 
-// displacementRRValid checks if the signal can achieve RR >= minRR.
-func displacementRRValid(sig *V7SignalOutput, ctx *V7SymbolContext, minRR float64) bool {
-	rr, ok := displacementBestRR(sig, ctx)
+// displacementRRValid checks if the signal can achieve fee-net
+// RR >= minRR (U22; costPct is the OD-2 round-trip cost as a fraction
+// of the entry, an explicit input like store.V7FeeNetRRAtTP1's).
+func displacementRRValid(sig *V7SignalOutput, ctx *V7SymbolContext, minRR float64, costPct float64) bool {
+	rr, ok := displacementBestRR(sig, ctx, costPct)
 	return ok && rr >= minRR
 }
 
@@ -298,15 +300,15 @@ func displacementRRValid(sig *V7SignalOutput, ctx *V7SymbolContext, minRR float6
 // strategy floor (V7Config.EffectiveMinRR, #138 M9; it was a hard-coded 1.5).
 // It rejects only when no positive continuation target can carry the floor;
 // backend and trader layers still recalculate live RR.
-func applyDisplacementRRFloor(sig *V7SignalOutput, ctx *V7SymbolContext, minRR float64) {
+func applyDisplacementRRFloor(sig *V7SignalOutput, ctx *V7SymbolContext, minRR float64, costPct float64) {
 	if sig == nil || ctx == nil || sig.SetupType != V7SetupDisplacementLong {
 		return
 	}
-	if rr, ok := displacementBestRR(sig, ctx); !ok || rr < minRR {
+	if rr, ok := displacementBestRR(sig, ctx, costPct); !ok || rr < minRR {
 		sig.ExecutionQuality = V7ExecInvalidRR
 		sig.RiskTags = appendIfMissing(sig.RiskTags, "displacement_rr_insufficient")
 	} else if len(sig.Targets) > 1 {
-		firstRR := displacementTargetRR(sig, ctx, sig.Targets[0].Price)
+		firstRR := displacementTargetRR(sig, ctx, sig.Targets[0].Price, costPct)
 		if firstRR > 0 && firstRR < minRR {
 			sig.RiskTags = appendIfMissing(sig.RiskTags, "displacement_rr_repaired")
 			sig.ReasonCodes = appendIfMissing(sig.ReasonCodes, "displacement_extension_rr_valid")
@@ -314,7 +316,11 @@ func applyDisplacementRRFloor(sig *V7SignalOutput, ctx *V7SymbolContext, minRR f
 	}
 }
 
-func displacementBestRR(sig *V7SignalOutput, ctx *V7SymbolContext) (float64, bool) {
+// displacementBestRR is the best fee-net RR over the signal's targets
+// from the entry-zone midpoint (U22): the OD-2 round-trip cost
+// (costPct * entry) is deducted from each reward and added to the risk,
+// mirroring store.V7FeeNetRRAtTP1. costPct = 0 gives the price-only RR.
+func displacementBestRR(sig *V7SignalOutput, ctx *V7SymbolContext, costPct float64) (float64, bool) {
 	if sig == nil || len(sig.Targets) == 0 || sig.Invalidation.Price <= 0 {
 		return 0, false
 	}
@@ -326,13 +332,14 @@ func displacementBestRR(sig *V7SignalOutput, ctx *V7SymbolContext) (float64, boo
 	if risk <= 0 {
 		return 0, false
 	}
+	fee := entry * costPct
 	best := 0.0
 	for _, target := range sig.Targets {
 		reward := target.Price - entry
 		if reward <= 0 {
 			continue
 		}
-		rr := reward / risk
+		rr := (reward - fee) / (risk + fee)
 		if rr > best {
 			best = rr
 		}
@@ -343,7 +350,7 @@ func displacementBestRR(sig *V7SignalOutput, ctx *V7SymbolContext) (float64, boo
 	return best, true
 }
 
-func displacementTargetRR(sig *V7SignalOutput, ctx *V7SymbolContext, targetPrice float64) float64 {
+func displacementTargetRR(sig *V7SignalOutput, ctx *V7SymbolContext, targetPrice float64, costPct float64) float64 {
 	if sig == nil || ctx == nil || targetPrice <= 0 || sig.Invalidation.Price <= 0 {
 		return 0
 	}
@@ -359,7 +366,9 @@ func displacementTargetRR(sig *V7SignalOutput, ctx *V7SymbolContext, targetPrice
 	if reward <= 0 {
 		return 0
 	}
-	return reward / risk
+	// U22: fee-net, same transform as displacementBestRR.
+	fee := entry * costPct
+	return (reward - fee) / (risk + fee)
 }
 
 func sortV7TargetsLong(targets []V7Target) {

@@ -61,7 +61,7 @@ func TestHTF122ValidatorFloor(t *testing.T) {
 			Confidence: conf, HunterV7HTFGate: gate}
 	}
 	check := func(d *Decision) error {
-		return validateDecision(d, 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(1.2), 75)
+		return validateDecision(d, 1000, 20, 20, 10, 10, nil, prices, FixedDecisionRRFloor(1.2), 75, store.DefaultV7FeeNetCostPct)
 	}
 	if err := check(mk(84, store.V7HTFFamilyCounterTrend)); err == nil || !strings.Contains(err.Error(), "counter-trend floor 85") {
 		t.Fatalf("counter-trend at 84 must be rejected, got %v", err)

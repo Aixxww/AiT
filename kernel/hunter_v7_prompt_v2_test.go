@@ -234,11 +234,11 @@ func TestU11HybridAppendixContract(t *testing.T) {
 	if lead.Market.PriceAtPromptBuild != 2.0 || lead.Signal.ZonePositionPct == nil || *lead.Signal.ZonePositionPct != 50 {
 		t.Fatalf("lead zone position: %+v", lead.Signal.ZonePositionPct)
 	}
-	if lead.Signal.InvalidationDistancePct == nil || *lead.Signal.InvalidationDistancePct != -2.5 {
+	if lead.Signal.InvalidationDistancePct == nil || *lead.Signal.InvalidationDistancePct != -2.0 {
 		t.Fatalf("lead invalidation distance: %v", lead.Signal.InvalidationDistancePct)
 	}
-	// RR from 2.0 with stop 1.95: TP1 2.12 -> 0.12/0.05 = 2.4.
-	if lead.Signal.TP1RRRatio == nil || *lead.Signal.TP1RRRatio != 2.4 || lead.Signal.NearestTargetRRRatio == nil || *lead.Signal.NearestTargetRRRatio != 2.4 {
+	// RR from 2.0 with stop 1.96: TP1 2.12 -> 0.12/0.04 = 3.0.
+	if lead.Signal.TP1RRRatio == nil || *lead.Signal.TP1RRRatio != 3.0 || lead.Signal.NearestTargetRRRatio == nil || *lead.Signal.NearestTargetRRRatio != 3.0 {
 		t.Fatalf("lead RRs: %+v", lead.Signal)
 	}
 	if trig.Signal.SetupType != "t2_ignition_early_long" || trig.Signal.LifecycleState != "lifecycle_WATCH" || trig.Signal.Class != "class_TRIGGER" {

@@ -1,6 +1,10 @@
 package kernel
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/Aixxww/AiT/store"
+)
 
 func TestParseFullDecisionResponseBackfillsMissingReasoningFromCoT(t *testing.T) {
 	response := `<reasoning>
@@ -12,7 +16,7 @@ OPENUSDT short remains valid. Price is below planned SL and has not reached TP, 
 ]
 </decision>`
 
-	decision, err := parseFullDecisionResponse(response, 100, 20, 20, 10, 10, nil, false, nil, FixedDecisionRRFloor(0), 0)
+	decision, err := parseFullDecisionResponse(response, 100, 20, 20, 10, 10, nil, false, nil, FixedDecisionRRFloor(0), 0, store.DefaultV7FeeNetCostPct)
 	if err != nil {
 		t.Fatalf("parse failed: %v", err)
 	}

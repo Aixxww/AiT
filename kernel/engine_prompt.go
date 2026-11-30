@@ -78,7 +78,7 @@ func (e *StrategyEngine) BuildSystemPrompt(accountEquity float64, variant string
 	sb.WriteString(fmt.Sprintf("- Max Margin Usage: ≤%.0f%%\n", riskControl.MaxMarginUsage*100))
 	sb.WriteString(fmt.Sprintf("- Min Position Size: ≥%.0f USDT\n", riskControl.MinPositionSize))
 	if riskControl.MinRiskRewardRatio > 0 {
-		sb.WriteString(fmt.Sprintf("- Risk-Reward Ratio: ≥1:%.1f, calculated from unleveraged price distances\n", riskControl.MinRiskRewardRatio))
+		sb.WriteString(fmt.Sprintf("- Risk-Reward Ratio: ≥1:%.1f, calculated from unleveraged price distances, fee-net (round-trip cost deducted from the reward distance and added to the risk distance)\n", riskControl.MinRiskRewardRatio))
 	}
 	maxTPMovePct, minSLMovePct, maxDriftPct := e.effectiveExecutionGeometry()
 	if maxDriftPct > 0 {
@@ -306,6 +306,14 @@ func HunterV7ExecutionGeometryForConfig(cfg *store.StrategyConfig) HunterV7Execu
 	if cfg.CoinSource.Hunter != nil {
 		geometry.T2ReviewableStates = store.EffectiveV7T2ReviewableStates(cfg.CoinSource.Hunter.V7T2Lifecycle)
 	}
+	// U22: the fee-net RR cost, resolved exactly like the outcome
+	// tracker's (EffectiveV7OutcomeTags over V7OutcomeTags, nil-safe:
+	// an unconfigured strategy resolves to DefaultV7FeeNetCostPct).
+	var outcomeTags *store.V7OutcomeTagConfig
+	if cfg.CoinSource.Hunter != nil {
+		outcomeTags = cfg.CoinSource.Hunter.V7OutcomeTags
+	}
+	geometry.FeeNetCostPct = store.EffectiveV7OutcomeTags(outcomeTags).FeeNetCostPct
 	geometry.Classes = cfg.CoinSource.Hunter.EffectiveV7SignalClasses()
 	return geometry
 }

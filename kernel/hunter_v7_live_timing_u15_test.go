@@ -176,9 +176,9 @@ func TestU15_Spec3_PayloadLivePriceGeometryAndPromptWording(t *testing.T) {
 	if lt.ConfirmBarClosePrice != 100.0 || lt.ConfirmBarTF != "5m" || lt.LiveVsConfirmBarClosePct == nil || math.Abs(*lt.LiveVsConfirmBarClosePct-0.5) > 1e-4 {
 		t.Fatalf("confirm bar deviation mismatch: %+v", lt)
 	}
-	// live RR: risk = (100.5 - 98.0)/100.5 = 2.48756% (>= 2.0% floor), reward = (104.0 - 100.5)/100.5 = 3.48259% (<= 3.5% cap) => RR = 3.5 / 2.5 = 1.400
-	if lt.LiveRRRatio == nil || math.Abs(*lt.LiveRRRatio-1.4) > 0.01 {
-		t.Fatalf("live_rr_ratio = %v, want ~1.4", lt.LiveRRRatio)
+	// live RR (U22 fee-net): risk = (100.5 - 98.0)/100.5 = 2.48756% (>= 2.0% floor), reward = (104.0 - 100.5)/100.5 = 3.48259% (<= 3.5% cap) => fee-net RR = (3.48259 - 0.15) / (2.48756 + 0.15) = 1.2635 (gross 1.400)
+	if lt.LiveRRRatio == nil || math.Abs(*lt.LiveRRRatio-1.2635) > 0.01 {
+		t.Fatalf("live_rr_ratio = %v, want ~1.2635 (fee-net)", lt.LiveRRRatio)
 	}
 	if !lt.LiveInsideEffectiveBand || lt.LiveInvalidated {
 		t.Fatalf("expected inside_band=true invalidated=false, got %+v", lt)
