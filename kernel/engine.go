@@ -142,6 +142,11 @@ type CandidateCoin struct {
 	// (EXECUTABLE/REVIEWABLE), non-stamped, and marked regime_against_direction.
 	// Nil for all non-counter-trend or WATCH/REJECTED/stamped candidates.
 	V7RegimeVetoVerdict       *store.HunterV7RegimeVetoRecord `json:"-"`
+	// V7ScanGuardBlocks carries advisory U14 scan-time-determined execution
+	// guard failures for open-reviewable candidates so the LLM payload marks
+	// them non-executable-now without altering tier, verdict, or execution guards.
+	V7ScanGuardBlocks         []HunterV7ExecutionGuardBlock `json:"-"`
+	v7ScanGuardsEvaluated     bool
 	// V7AssembledTier / V7AssembledReason keep the assembly verdict after
 	// FinalizeHunterV7Tiers has replaced V7ExecutionTier / V7TierReason with
 	// the prompt-final verdict (#86). Empty until finalization; read only
@@ -857,6 +862,16 @@ func AssembleHunterV7CandidateCoins(signals []local.V7SignalOutput, direction st
 		cc.CapitalLevel, cc.CapitalTier = local.V7ConfidenceToCapitalLevel(sig.Confidence)
 		candidates = append(candidates, cc)
 	}
+	// U14: evaluate scan-time-determined execution guards across the assembled
+	// candidate pool (advisory annotation only; zero tier/verdict/guard changes).
+	for i := range candidates {
+		price := 0.0
+		if candidates[i].V7PriceContext != nil {
+			price = candidates[i].V7PriceContext.Last
+		}
+		candidates[i].V7ScanGuardBlocks = EvaluateHunterV7ScanGuardBlocks(candidates[i], price, candidates, geometry)
+		candidates[i].v7ScanGuardsEvaluated = true
+	}
 	return candidates
 }
 
@@ -887,6 +902,10 @@ type HunterV7ExecutionGeometry struct {
 	// SetupOverrides are the per-setup backend RR relaxations (U6, F13).
 	// nil means store.DefaultV7SetupGeometryOverrides.
 	SetupOverrides map[string]store.V7SetupGeometryOverride
+	// SetupGuards are the effective per-setup execution guard thresholds
+	// (strategy overrides over store.BuiltinSetupGuards()) used for advisory
+	// U14 scan-time hard-block annotations. nil falls back to BuiltinSetupGuards().
+	SetupGuards map[string]store.SetupGuardConfig
 	// ConditionalEntryEnabled reflects v7_conditional_entry.enabled (U11 / P1-1)
 	// independently of ConditionalClasses so ladder rebound pullback eligibility
 	// never widens classes=[TRIGGER].

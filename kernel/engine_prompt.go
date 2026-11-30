@@ -297,6 +297,7 @@ func HunterV7ExecutionGeometryForConfig(cfg *store.StrategyConfig) HunterV7Execu
 	geometry.T2MinSLMovePct = riskControl.EffectiveT2MinStopLossPriceMovePct()
 	geometry.ClassProfiles = riskControl.EffectiveV7ClassProfiles()
 	geometry.SetupOverrides = riskControl.EffectiveV7SetupGeometryOverrides()
+	geometry.SetupGuards = store.ResolveHunterV7(cfg).SetupGuard
 	if cfg.CoinSource.Hunter != nil {
 		ce := store.EffectiveV7ConditionalEntry(cfg.CoinSource.Hunter.V7ConditionalEntry)
 		geometry.ConditionalEntryEnabled = ce.Enabled
@@ -779,8 +780,12 @@ func (e *StrategyEngine) writeHunterV7TieredCandidatePrompt(sb *strings.Builder,
 					sb.WriteString(fmt.Sprintf("- %s %s tier=%s compact_execution_json=%s\n",
 						pt(item.Coin.Symbol), pt(item.Coin.Direction), pt(item.Tier), compact))
 				} else {
-					sb.WriteString(fmt.Sprintf("- %s %s setup=%s ai_priority=%.1f reason=%s (compact only; lower priority)\n",
-						pt(item.Coin.Symbol), pt(item.Coin.Direction), pt(item.Coin.V7SetupType), item.Coin.V7AIPriority, pt(item.Reason)))
+					guardSuffix := ""
+					if line := FormatHunterV7ScanGuardBlockLine(item.Coin.V7ScanGuardBlocks); line != "" {
+						guardSuffix = " [" + pt(line) + "]"
+					}
+					sb.WriteString(fmt.Sprintf("- %s %s setup=%s ai_priority=%.1f reason=%s%s (compact only; lower priority)\n",
+						pt(item.Coin.Symbol), pt(item.Coin.Direction), pt(item.Coin.V7SetupType), item.Coin.V7AIPriority, pt(item.Reason), guardSuffix))
 				}
 				continue
 			}
@@ -965,6 +970,15 @@ func (e *StrategyEngine) hunterV7PromptItems(ctx *Context, positionSymbols map[s
 		if data != nil {
 			whaleShadowPoolObserve(coin, data.CurrentPrice)
 		}
+		// U14: evaluate scan-time-determined execution guards at the prompt's
+		// live price so failing candidates are labeled non-executable-now
+		// while remaining visible in the payload (zero tier/verdict change).
+		scanGuardPrice := 0.0
+		if data != nil && data.CurrentPrice > 0 {
+			scanGuardPrice = data.CurrentPrice
+		}
+		coin.V7ScanGuardBlocks = EvaluateHunterV7ScanGuardBlocks(coin, scanGuardPrice, ctx.CandidateCoins, geometry)
+		coin.v7ScanGuardsEvaluated = true
 		items = append(items, hunterV7PromptCandidate{
 			Coin:   coin,
 			Data:   data,
@@ -1279,14 +1293,16 @@ func (e *StrategyEngine) writeHunterV7ExpandedCandidate(sb *strings.Builder, ite
 	}
 	sb.WriteString(fmt.Sprintf("#### %d. %s%s%s\n\n", index, pt(coin.Symbol), pt(directionTag), pt(sourceTags)))
 	sb.WriteString(fmt.Sprintf("execution_tier=%s tier_reason=%s\n", pt(item.Tier), pt(item.Reason)))
-	signalJSON := e.formatHunterV7SignalJSON(coin)
-	if n := e.hunterV7PromptConfig().AnatomyBars; n > 0 && signalJSON != "" {
+	payload := buildHunterV7PromptPayload(coin)
+	if payload.ExecutionContract.ExecutionGuardSummary != "" {
+		sb.WriteString(fmt.Sprintf("execution_guard_hard_block: %s\n", pt(payload.ExecutionContract.ExecutionGuardSummary)))
+	}
+	if n := e.hunterV7PromptConfig().AnatomyBars; n > 0 {
 		// #111 S5: opt-in closed-bar anatomy on the payload's copy of the
 		// execution context.
-		p := buildHunterV7PromptPayload(coin)
-		p.ExecutionContext = hunterV7ExecutionContextWithAnatomy(p.ExecutionContext, item.Data, n, hunterV7PromptTime(ctx))
-		signalJSON = marshalHunterV7JSON(p)
+		payload.ExecutionContext = hunterV7ExecutionContextWithAnatomy(payload.ExecutionContext, item.Data, n, hunterV7PromptTime(ctx))
 	}
+	signalJSON := marshalHunterV7JSON(payload)
 	if signalJSON != "" {
 		sb.WriteString(fmt.Sprintf("hunter_v7_signal_json: %s\n", signalJSON))
 	}

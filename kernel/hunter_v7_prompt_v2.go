@@ -168,10 +168,13 @@ type hunterV7V2MenuBasis struct {
 type hunterV7V2Execution struct {
 	Tier                      string           `json:"tier"`
 	TierReason                string           `json:"tier_reason"`
-	EntryPermission           string           `json:"entry_permission"`
-	MarketOpenVetoReason      string           `json:"market_open_veto_reason,omitempty"`
-	MarketOpenVetoStage       string           `json:"market_open_veto_stage,omitempty"`
-	ConditionalEntryMode      string           `json:"conditional_entry_mode,omitempty"`
+	EntryPermission           string                        `json:"entry_permission"`
+	MarketOpenVetoReason      string                        `json:"market_open_veto_reason,omitempty"`
+	MarketOpenVetoStage       string                        `json:"market_open_veto_stage,omitempty"`
+	ExecutableNow             *bool                         `json:"executable_now,omitempty"`
+	ExecutionGuardBlocks      []HunterV7ExecutionGuardBlock `json:"execution_guard_blocks,omitempty"`
+	ExecutionGuardSummary     string                        `json:"execution_guard_summary,omitempty"`
+	ConditionalEntryMode      string                        `json:"conditional_entry_mode,omitempty"`
 	ConditionalSource         string           `json:"conditional_source,omitempty"`
 	ConditionalTriggerConfirm string           `json:"conditional_trigger_confirm,omitempty"`
 	LLMRole                   string           `json:"llm_role"`
@@ -363,13 +366,23 @@ func (e *StrategyEngine) buildHunterV7V2Payload(item hunterV7PromptCandidate, pr
 		driftRef = coin.V7DriftReference
 	}
 	contract := buildHunterV7ExecutionContract(coin)
+	v2GuardBlocks := hunterV7V2SanitizeGuardBlocks(hunterV7ResolveScanGuardBlocks(coin, price, geometry))
+	var v2ExecutableNow *bool
+	var v2GuardSummary string
+	if len(v2GuardBlocks) > 0 {
+		v2ExecutableNow = hunterV7BoolPtr(false)
+		v2GuardSummary = FormatHunterV7ScanGuardBlockLine(v2GuardBlocks)
+	}
 	x := hunterV7V2Execution{
-		Tier:                 hunterV7V2Enum("tier", item.Tier),
-		TierReason:           hunterV7V2ReasonCode(item.Reason),
-		EntryPermission:      contract.EntryPermission,
-		MarketOpenVetoReason: contract.MarketOpenVetoReason,
-		MarketOpenVetoStage:  contract.MarketOpenVetoStage,
-		LLMRole:              hunterV7V2Enum("role", llmRole),
+		Tier:                  hunterV7V2Enum("tier", item.Tier),
+		TierReason:            hunterV7V2ReasonCode(item.Reason),
+		EntryPermission:       contract.EntryPermission,
+		MarketOpenVetoReason:  contract.MarketOpenVetoReason,
+		MarketOpenVetoStage:   contract.MarketOpenVetoStage,
+		ExecutableNow:         v2ExecutableNow,
+		ExecutionGuardBlocks:  v2GuardBlocks,
+		ExecutionGuardSummary: v2GuardSummary,
+		LLMRole:               hunterV7V2Enum("role", llmRole),
 		DoctrineVersion: e.hunterV7PromptConfig().DoctrineVersion(),
 		Limits: hunterV7V2Limits{
 			MinRRRatio:         minRR,
@@ -575,8 +588,12 @@ func (e *StrategyEngine) writeHunterV7HybridV2CandidatePrompt(sb *strings.Builde
 				continue
 			}
 			if !expanded[idx] {
-				sb.WriteString(fmt.Sprintf("- %s %s setup_type=%s tier=%s tier_reason=%s (not expanded: lower rank)\n",
-					item.Coin.Symbol, item.Coin.Direction, hunterV7V2SetupType(item.Coin), hunterV7V2Enum("tier", item.Tier), hunterV7V2ReasonCode(item.Reason)))
+				guardSuffix := ""
+				if blocks := hunterV7V2SanitizeGuardBlocks(item.Coin.V7ScanGuardBlocks); len(blocks) > 0 {
+					guardSuffix = " execution_guard_hard_block=[" + pt(FormatHunterV7ScanGuardBlockLine(blocks)) + "]"
+				}
+				sb.WriteString(fmt.Sprintf("- %s %s setup_type=%s tier=%s tier_reason=%s%s (not expanded: lower rank)\n",
+					item.Coin.Symbol, item.Coin.Direction, hunterV7V2SetupType(item.Coin), hunterV7V2Enum("tier", item.Tier), hunterV7V2ReasonCode(item.Reason), guardSuffix))
 				continue
 			}
 			displayed++
@@ -663,8 +680,12 @@ func (e *StrategyEngine) writeHunterV7V2ExpandedCandidate(sb *strings.Builder, i
 		directionTag = fmt.Sprintf(" [%s]", coin.Direction)
 	}
 	sb.WriteString(fmt.Sprintf("#### %d. %s%s\n\n", index, coin.Symbol, directionTag))
+	payload := e.buildHunterV7V2Payload(item, promptTime, geometry)
+	if payload.Execution.ExecutionGuardSummary != "" {
+		sb.WriteString(fmt.Sprintf("execution_guard_hard_block: %s\n", pt(payload.Execution.ExecutionGuardSummary)))
+	}
 	sb.WriteString("hunter_v7_signal_v2_json: ")
-	sb.WriteString(marshalHunterV7JSON(e.buildHunterV7V2Payload(item, promptTime, geometry)))
+	sb.WriteString(marshalHunterV7JSON(payload))
 	sb.WriteString("\n\n")
 	writeHunterV7V2Bars(sb, item.Data, pc, promptTime)
 }
