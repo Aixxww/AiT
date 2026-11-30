@@ -177,6 +177,11 @@ type hunterV7ExecutionContract struct {
 	// trend-aligned, regime-neutral, and WATCH/REJECTED/stamped candidates.
 	MarketOpenVetoReason string `json:"market_open_veto_reason,omitempty"`
 	MarketOpenVetoStage  string `json:"market_open_veto_stage,omitempty"`
+	// U14: scan-time-determined execution guard hard-block annotations.
+	// Advisory duplication only; omitted when all scan-time guards pass.
+	ExecutableNow         *bool                         `json:"executable_now,omitempty"`
+	ExecutionGuardBlocks  []HunterV7ExecutionGuardBlock `json:"execution_guard_blocks,omitempty"`
+	ExecutionGuardSummary string                        `json:"execution_guard_summary,omitempty"`
 }
 
 func buildHunterV7ExecutionContract(coin CandidateCoin) hunterV7ExecutionContract {
@@ -222,6 +227,11 @@ func buildHunterV7ExecutionContract(coin CandidateCoin) hunterV7ExecutionContrac
 	contract.HardBlocks = hunterV7HardBlockEntries(coin)
 	if coin.V7ExecutionTier == "WATCH" || coin.V7ExecutionTier == "REJECTED" {
 		contract.HardBlocks = appendUniqueHunterV7ContractValue(contract.HardBlocks, "execution_tier_"+strings.ToLower(coin.V7ExecutionTier))
+	}
+	if blocks := hunterV7ResolveScanGuardBlocks(coin, 0, HunterV7ExecutionGeometry{}); len(blocks) > 0 {
+		contract.ExecutableNow = hunterV7BoolPtr(false)
+		contract.ExecutionGuardBlocks = blocks
+		contract.ExecutionGuardSummary = FormatHunterV7ScanGuardBlockLine(blocks)
 	}
 
 	contract.SizePolicy = hunterV7PositionSizeHint(coin)
