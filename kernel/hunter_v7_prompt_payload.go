@@ -41,6 +41,7 @@ type V7PromptPayload struct {
 	RequiredConfirmations []string                     `json:"required_confirmations"`
 	ConfirmationSummary   *local.V7ConfirmationSummary `json:"confirmation_summary,omitempty"`
 	ExecutionGeometry     *hunterV7ExecutionGeometry   `json:"execution_geometry,omitempty"`
+	LivePriceTiming       *HunterV7LivePriceTiming     `json:"live_price_timing,omitempty"`
 	TP0DistancePct        float64                      `json:"tp0_distance_pct,omitempty"`
 	MoveStopToBreakeven   bool                         `json:"move_stop_to_breakeven,omitempty"`
 	PositionSizeHint      string                       `json:"position_size_hint,omitempty"`
@@ -108,6 +109,7 @@ func buildHunterV7PromptPayload(coin CandidateCoin) V7PromptPayload {
 		RequiredConfirmations: coin.V7RequiredConfirms,
 		ConfirmationSummary:   coin.V7ConfirmSummary,
 		ExecutionGeometry:     buildHunterV7ExecutionGeometry(coin),
+		LivePriceTiming:       hunterV7ResolveLivePriceTiming(coin),
 		TP0DistancePct:        hunterV7EffectiveTP0DistancePct(coin),
 		MoveStopToBreakeven:   hunterV7EffectiveMoveStopToBreakeven(coin),
 		PositionSizeHint:      hunterV7PositionSizeHint(coin),
@@ -317,6 +319,7 @@ type hunterV7CompactPromptView struct {
 	RequiredConfirmations []string                     `json:"required_confirmations"`
 	ConfirmationSummary   *local.V7ConfirmationSummary `json:"confirmation_summary,omitempty"`
 	ExecutionGeometry     *hunterV7ExecutionGeometry   `json:"execution_geometry,omitempty"`
+	LivePriceTiming       *HunterV7LivePriceTiming     `json:"live_price_timing,omitempty"`
 	ExecutionContract     hunterV7ExecutionContract    `json:"execution_contract"`
 	EntryZone             local.V7PriceZone            `json:"entry_zone"`
 	Invalidation          local.V7InvalidationRule     `json:"invalidation"`
@@ -350,6 +353,7 @@ func (p V7PromptPayload) compactView() hunterV7CompactPromptView {
 		RequiredConfirmations: p.RequiredConfirmations,
 		ConfirmationSummary:   p.ConfirmationSummary,
 		ExecutionGeometry:     p.ExecutionGeometry,
+		LivePriceTiming:       p.LivePriceTiming,
 		ExecutionContract:     p.ExecutionContract,
 		EntryZone:             p.EntryZone,
 		Invalidation:          p.Invalidation,
@@ -363,6 +367,13 @@ func (p V7PromptPayload) compactView() hunterV7CompactPromptView {
 		ExecutionReadiness:    p.ExecutionReadiness,
 		ExecutionContext:      p.ExecutionContext,
 	}
+}
+
+func hunterV7ResolveLivePriceTiming(coin CandidateCoin) *HunterV7LivePriceTiming {
+	if coin.V7LivePriceTiming != nil {
+		return coin.V7LivePriceTiming
+	}
+	return BuildHunterV7LivePriceTiming(coin, 0, HunterV7ExecutionGeometry{})
 }
 
 func marshalHunterV7JSON(v any) string {

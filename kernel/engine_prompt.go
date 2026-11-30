@@ -979,6 +979,10 @@ func (e *StrategyEngine) hunterV7PromptItems(ctx *Context, positionSymbols map[s
 		}
 		coin.V7ScanGuardBlocks = EvaluateHunterV7ScanGuardBlocks(coin, scanGuardPrice, ctx.CandidateCoins, geometry)
 		coin.v7ScanGuardsEvaluated = true
+		// U15: compute structured live-price timing geometry at the prompt's
+		// live price so the LLM and the U15 presentation comparator read the
+		// exact same live-price facts.
+		coin.V7LivePriceTiming = BuildHunterV7LivePriceTiming(coin, scanGuardPrice, geometry)
 		items = append(items, hunterV7PromptCandidate{
 			Coin:   coin,
 			Data:   data,
@@ -987,11 +991,16 @@ func (e *StrategyEngine) hunterV7PromptItems(ctx *Context, positionSymbols map[s
 		})
 	}
 
+	// U15 Spec #2: market-immediately-enterable signals sort first within the
+	// LLM-visible set (EXECUTABLE market-immediate > other EXECUTABLE >
+	// REVIEWABLE market-ready > REVIEWABLE conditional/waiting/blocked >
+	// WATCH > REJECTED). Presentation order and truncation priority ONLY —
+	// never modifies any candidate's tier verdict.
 	sort.SliceStable(items, func(i, j int) bool {
-		ti := hunterV7TierRank(items[i].Tier)
-		tj := hunterV7TierRank(items[j].Tier)
-		if ti != tj {
-			return ti < tj
+		bi := hunterV7PromptSortBucket(items[i], geometry)
+		bj := hunterV7PromptSortBucket(items[j], geometry)
+		if bi != bj {
+			return bi < bj
 		}
 		ri := 0.0
 		rj := 0.0
@@ -1105,51 +1114,76 @@ func hunterV7TierRank(tier string) int {
 	}
 }
 
-// hunterV7OpenReviewExpansionLimit sizes the full-context window. A wide
-// open-review pool is the main reason good candidates never reach the LLM, so
-// the window grows once the pool gets large.
+const (
+	// U15 + U17-U19 Audit §4: unified per-round open-review expansion cap
+	// aligned with hunterV7FinalistCount (5) and the 3-5/round LLM-visible
+	// acceptance standard. Never grows beyond 5 regardless of pool size.
+	hunterV7OpenReviewExpansionMax        = hunterV7FinalistCount // 5 when flat
+	hunterV7OpenReviewExpansionWithPosMax = 3                     // 3 when already holding open positions
+)
+
+// hunterV7OpenReviewExpansionLimit sizes the full-context open-review window
+// to 3-5/round (5 when flat, aligned with hunterV7FinalistCount=5; 3 when
+// holding open positions). It never exceeds 5 even on active tapes with
+// large REVIEWABLE pools (U15 + U17-U19 Audit §4).
 func hunterV7OpenReviewExpansionLimit(openReviewCount, positionCount, maxPositions int) int {
-	limit := 8
+	_ = openReviewCount
+	limit := hunterV7OpenReviewExpansionMax
 	if positionCount > 0 && (maxPositions <= 0 || positionCount < maxPositions) {
-		limit = 6
-	}
-	if openReviewCount > 20 {
-		limit += 4
+		limit = hunterV7OpenReviewExpansionWithPosMax
 	}
 	return limit
 }
 
 // hunterV7SelectExpandedOpenReview picks which open-review candidates get full
-// JSON. EXECUTABLE claims slots first, remaining slots go to REVIEWABLE by
-// priority order, and a final pass guarantees each distinct setup keeps at
-// least one full sample so a dominant route cannot crowd out every other route.
+// JSON, strictly bounded by len(selected) <= limit (no unbounded diversity side
+// channel; U15 + U17-U19 Audit §4).
+//
+// Priority inside the unified limit budget:
+//  1. EXECUTABLE candidates (already sorted market-immediately-enterable first)
+//  2. Distinct-setup REVIEWABLE candidates (one per unseen setup_type, keeping
+//     route diversity strictly INSIDE the 3-5 total cap)
+//  3. Remaining REVIEWABLE candidates by sorted priority order up to limit.
 func hunterV7SelectExpandedOpenReview(items []hunterV7PromptCandidate, limit int) map[int]bool {
+	if limit <= 0 {
+		return map[int]bool{}
+	}
 	selected := make(map[int]bool, limit)
 	routes := make(map[string]bool)
 
-	claim := func(tier string) {
-		for idx, item := range items {
-			if len(selected) >= limit {
-				return
-			}
-			if selected[idx] || item.Tier != tier {
-				continue
-			}
-			selected[idx] = true
-			routes[item.Coin.V7SetupType] = true
-		}
-	}
-	claim("EXECUTABLE")
-	claim("REVIEWABLE")
+	// Pass 1: EXECUTABLE claims slots first (market-immediately-enterable first).
 	for idx, item := range items {
-		if item.Tier != "EXECUTABLE" && item.Tier != "REVIEWABLE" {
-			continue
+		if len(selected) >= limit {
+			return selected
 		}
-		if selected[idx] || routes[item.Coin.V7SetupType] {
+		if item.Tier != "EXECUTABLE" {
 			continue
 		}
 		selected[idx] = true
 		routes[item.Coin.V7SetupType] = true
+	}
+
+	// Pass 2a: REVIEWABLE route-diversity pass strictly INSIDE the remaining limit.
+	for idx, item := range items {
+		if len(selected) >= limit {
+			return selected
+		}
+		if selected[idx] || item.Tier != "REVIEWABLE" || routes[item.Coin.V7SetupType] {
+			continue
+		}
+		selected[idx] = true
+		routes[item.Coin.V7SetupType] = true
+	}
+
+	// Pass 2b: fill any remaining slots up to limit with REVIEWABLE in sorted order.
+	for idx, item := range items {
+		if len(selected) >= limit {
+			return selected
+		}
+		if selected[idx] || item.Tier != "REVIEWABLE" {
+			continue
+		}
+		selected[idx] = true
 	}
 	return selected
 }

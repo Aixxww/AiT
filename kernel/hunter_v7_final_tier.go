@@ -115,6 +115,7 @@ func (e *StrategyEngine) finalizeHunterV7Tiers(ctx *Context, positionSymbols map
 		c.V7RegimeVetoVerdict = cloneHunterV7RegimeVetoVerdict(it.Coin.V7RegimeVetoVerdict)
 		c.V7ScanGuardBlocks = cloneHunterV7ScanGuardBlocks(it.Coin.V7ScanGuardBlocks)
 		c.v7ScanGuardsEvaluated = it.Coin.v7ScanGuardsEvaluated
+		c.V7LivePriceTiming = cloneHunterV7LivePriceTiming(it.Coin.V7LivePriceTiming)
 		c.V7ConfirmSummary = it.Coin.V7ConfirmSummary.Clone()
 		c.V7PriceContext = cloneHunterV7PriceContext(it.Coin.V7PriceContext)
 		c.V7ReasonCodes = cloneStringSlice(it.Coin.V7ReasonCodes)

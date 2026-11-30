@@ -116,12 +116,13 @@ type hunterV7V2Signal struct {
 	// probation until a cell evaluation exists).
 	CellStatus string `json:"cell_status"`
 
-	EntryZoneLowerPrice          float64  `json:"entry_zone_lower_price"`
-	EntryZoneUpperPrice          float64  `json:"entry_zone_upper_price"`
-	EffectiveEntryZoneLowerPrice float64  `json:"effective_entry_zone_lower_price,omitempty"`
-	EffectiveEntryZoneUpperPrice float64  `json:"effective_entry_zone_upper_price,omitempty"`
-	ZonePositionPct              *float64 `json:"zone_position_pct,omitempty"`
-	PriceOutsideEntryZone        bool     `json:"price_outside_entry_zone,omitempty"`
+	EntryZoneLowerPrice          float64                  `json:"entry_zone_lower_price"`
+	EntryZoneUpperPrice          float64                  `json:"entry_zone_upper_price"`
+	EffectiveEntryZoneLowerPrice float64                  `json:"effective_entry_zone_lower_price,omitempty"`
+	EffectiveEntryZoneUpperPrice float64                  `json:"effective_entry_zone_upper_price,omitempty"`
+	ZonePositionPct              *float64                 `json:"zone_position_pct,omitempty"`
+	PriceOutsideEntryZone        bool                     `json:"price_outside_entry_zone,omitempty"`
+	LivePriceTiming              *HunterV7LivePriceTiming `json:"live_price_timing,omitempty"`
 	ReboundState                 string   `json:"rebound_state,omitempty"`
 	TriggerPrice                 float64  `json:"trigger_price,omitempty"`
 	InvalidationPrice       float64  `json:"invalidation_price"`
@@ -319,6 +320,7 @@ func (e *StrategyEngine) buildHunterV7V2Payload(item hunterV7PromptCandidate, pr
 		EntryZoneUpperPrice:   coin.V7EntryZone.Upper,
 		ZonePositionPct:       hunterV7V2ZonePositionPct(coin.V7EntryZone, price),
 		PriceOutsideEntryZone: priceOutside,
+		LivePriceTiming:       BuildHunterV7LivePriceTiming(coin, price, geometry),
 		TriggerPrice:          triggerPrice,
 		InvalidationPrice:     coin.V7Invalidation.Price,
 		TP1Price:              coin.V7TP1Price,

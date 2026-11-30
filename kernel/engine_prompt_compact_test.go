@@ -416,7 +416,7 @@ func TestBuildUserPromptUsesHunterV7CandidateTiers(t *testing.T) {
 		"Decision policy: apply the Hunter v7 five-segment framework",
 		"audit every EXECUTABLE first, then REVIEWABLE",
 		"output the best open or exactly one blocked_reason_code",
-		"### Open-review candidates (full context, max 8)",
+		"### Open-review candidates (full context, max 5)",
 		"#### 1. READYUSDT [LONG] (Hunter)",
 		"execution_tier=EXECUTABLE tier_reason=long_setup_ready_confirmed",
 		"\"execution_tier\":\"EXECUTABLE\"",
@@ -550,11 +550,11 @@ func TestBuildUserPromptEmitsCompactJSONForOverflowOpenReviewCandidates(t *testi
 	}
 
 	prompt := engine.BuildUserPrompt(ctx)
-	if !strings.Contains(prompt, "### Open-review candidates (full context, max 8)") {
-		t.Fatalf("prompt missing dynamic limit:\n%s", prompt)
+	if !strings.Contains(prompt, "### Open-review candidates (full context, max 5)") {
+		t.Fatalf("prompt missing unified 3-5 expansion limit:\n%s", prompt)
 	}
-	if strings.Count(prompt, "#### ") != 8 {
-		t.Fatalf("expanded count = %d, want 8\n%s", strings.Count(prompt, "#### "), prompt)
+	if strings.Count(prompt, "#### ") != 5 {
+		t.Fatalf("expanded count = %d, want 5\n%s", strings.Count(prompt, "#### "), prompt)
 	}
 	if !strings.Contains(prompt, "compact_execution_json=") || !strings.Contains(prompt, "\"execution_readiness\"") {
 		t.Fatalf("overflow candidate should include compact execution JSON:\n%s", prompt)
@@ -1293,14 +1293,16 @@ func TestClassifyHunterV7MMSWeakContinuationBlocksExecutable(t *testing.T) {
 }
 
 func TestHunterV7OpenReviewExpansionLimitGrowsWithPool(t *testing.T) {
-	if got := hunterV7OpenReviewExpansionLimit(10, 0, 5); got != 8 {
-		t.Fatalf("small pool limit = %d, want 8", got)
+	// U15 + U17-U19 Audit §4: unified expansion cap tightened to 3-5/round
+	// aligned with hunterV7FinalistCount=5; never exceeds 5 even on large pools.
+	if got := hunterV7OpenReviewExpansionLimit(10, 0, 5); got != 5 {
+		t.Fatalf("small pool limit = %d, want 5", got)
 	}
-	if got := hunterV7OpenReviewExpansionLimit(24, 0, 5); got != 12 {
-		t.Fatalf("large pool limit = %d, want 12", got)
+	if got := hunterV7OpenReviewExpansionLimit(24, 0, 5); got != 5 {
+		t.Fatalf("large pool limit = %d, want 5 (hard cap aligned with finalist count)", got)
 	}
-	if got := hunterV7OpenReviewExpansionLimit(24, 2, 5); got != 10 {
-		t.Fatalf("large pool with positions = %d, want 10", got)
+	if got := hunterV7OpenReviewExpansionLimit(24, 2, 5); got != 3 {
+		t.Fatalf("large pool with positions = %d, want 3", got)
 	}
 }
 
@@ -1312,16 +1314,28 @@ func TestHunterV7SelectExpandedOpenReviewKeepsRouteDiversity(t *testing.T) {
 		{Tier: "REVIEWABLE", Coin: CandidateCoin{Symbol: "D", V7SetupType: "mms_trend_ride_long"}},
 	}
 
-	selected := hunterV7SelectExpandedOpenReview(items, 2)
+	// Diversity slots count strictly INSIDE limit (no unbounded side channel).
+	selected3 := hunterV7SelectExpandedOpenReview(items, 3)
+	if len(selected3) != 3 {
+		t.Fatalf("selected count for limit=3 = %d, want 3, selected=%v", len(selected3), selected3)
+	}
+	if !selected3[2] {
+		t.Fatal("EXECUTABLE candidate must always be expanded first")
+	}
+	if !selected3[3] {
+		t.Fatalf("route-diversity pass inside limit=3 must keep mms_trend_ride_long, selected=%v", selected3)
+	}
+	if selected3[1] {
+		t.Fatalf("duplicate route should not displace distinct setup within limit, selected=%v", selected3)
+	}
 
-	if !selected[2] {
-		t.Fatal("EXECUTABLE candidate must always be expanded")
+	// Hard cap check: limit=2 must never expand > 2 items even with 3 distinct routes.
+	selected2 := hunterV7SelectExpandedOpenReview(items, 2)
+	if len(selected2) > 2 {
+		t.Fatalf("selected count for limit=2 = %d, must be <= 2 (no unbounded diversity slots), selected=%v", len(selected2), selected2)
 	}
-	if !selected[3] {
-		t.Fatalf("route-diversity pass must keep mms_trend_ride_long, selected=%v", selected)
-	}
-	if selected[1] {
-		t.Fatalf("duplicate route should not consume a diversity slot, selected=%v", selected)
+	if !selected2[2] {
+		t.Fatal("EXECUTABLE candidate must always be expanded first under limit=2")
 	}
 }
 

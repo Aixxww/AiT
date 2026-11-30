@@ -111,6 +111,15 @@ func (at *AutoTrader) executeDecisionWithRecord(ctx *kernel.Context, decision *k
 					return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: counter-trend candidate (%s, market_regime=%s) is not eligible for direct market open (%s)",
 						cand.V7SetupType, decision.Symbol, store.V7RiskTagRegimeAgainstDirection, cand.V7MarketRegime, store.V7BlockedReasonCounterTrendMarketOpenForbidden)
 				}
+				// U15 defense-in-depth: direct market open must pass live-price
+				// timing re-verification even if executeDecisionWithRecord is
+				// invoked directly without runGuardedDecision.
+				if code, liveErr := at.validateHunterV7DecisionLivePriceTiming(ctx, cand, decision, side, false); liveErr != nil {
+					if actionRecord != nil && code != "" {
+						actionRecord.BlockedReasonCode = code
+					}
+					return liveErr
+				}
 			}
 		}
 		if side == "long" {

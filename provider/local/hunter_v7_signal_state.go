@@ -634,6 +634,18 @@ func v7TriggerMemoryConfirmed(sig *V7SignalOutput, entry *v7TriggerMemoryEntry) 
 	if sig.SetupType == V7SetupAltLadderShort && !v7AltLadderShortCloseThroughConfirmed(sig, entry) {
 		return false
 	}
+	// U5 Medium 2 (closed in U15): when closed-bar confirmation timeframes are
+	// attached (all production V7Router signals), require a closed 5m or 15m
+	// bar to have closed through entry.TriggerPrice (fail-closed when the map
+	// is non-nil but lacks closed 5m/15m bars) so an intrabar live tick alone
+	// cannot mint trigger_memory_confirmed. Live price must also remain on the
+	// confirmed side of trigger (already verified below). Synthetic callers
+	// with ConfirmTimeframes == nil retain the legacy live-price fallback.
+	if sig.ConfirmTimeframes != nil {
+		if !v7TriggerMemoryClosedBarCrossed(sig.ConfirmTimeframes, entry.Direction, entry.TriggerPrice) {
+			return false
+		}
+	}
 	switch entry.Direction {
 	case V7DirLong:
 		return price >= entry.TriggerPrice
@@ -642,6 +654,29 @@ func v7TriggerMemoryConfirmed(sig *V7SignalOutput, entry *v7TriggerMemoryEntry) 
 	default:
 		return false
 	}
+}
+
+func v7TriggerMemoryClosedBarCrossed(tfs map[string]V7ExecutionTimeframeSummary, dir V7Direction, trigger float64) bool {
+	if len(tfs) == 0 || trigger <= 0 {
+		return false
+	}
+	for _, tf := range []string{"5m", "15m"} {
+		summary, ok := tfs[tf]
+		if !ok || summary.LastClose <= 0 {
+			continue
+		}
+		switch dir {
+		case V7DirLong:
+			if summary.LastClose >= trigger {
+				return true
+			}
+		case V7DirShort:
+			if summary.LastClose <= trigger {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isV7AltLadderShortTriggerMemorySignal(sig *V7SignalOutput) bool {
