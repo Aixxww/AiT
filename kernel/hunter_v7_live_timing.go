@@ -317,15 +317,20 @@ func hunterV7PromptSortBucket(item hunterV7PromptCandidate, geometry HunterV7Exe
 		}
 		return 1
 	case "REVIEWABLE":
+		// U18b: generic fallback rows rank strictly below every dedicated
+		// REVIEWABLE row (buckets 2-3), regardless of market readiness.
+		if coin.V7GenericFallback {
+			return 4
+		}
 		if HunterV7CandidateMarketReadyReviewable(coin, price, geometry) {
 			return 2
 		}
 		return 3
 	case "WATCH":
-		return 4
-	case "REJECTED":
 		return 5
-	default:
+	case "REJECTED":
 		return 6
+	default:
+		return 7
 	}
 }

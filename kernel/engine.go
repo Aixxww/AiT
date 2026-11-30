@@ -158,6 +158,10 @@ type CandidateCoin struct {
 	V7AssembledTier   string  `json:"-"`
 	V7AssembledReason string  `json:"-"`
 	V7Stack           string  `json:"-"` // "" native, local.V7StackT2 for Task-2 signals
+	// V7GenericFallback (U18b) marks candidates emitted by the router's
+	// generic directional-mover fallback classifier. It drives the
+	// REVIEWABLE tier clamp and the U15 prompt-sort demotion.
+	V7GenericFallback bool    `json:"-"`
 	V7LifecycleState  string  `json:"-"` // Task-2 event state: WATCH / ARMED / TRIGGERED (U1)
 	V7SignalClass     string  `json:"-"` // U6a registry class ("" = unassigned)
 	V7ClassAdmission  string  `json:"-"` // U6a registry admission ("" = tradable)
@@ -792,32 +796,33 @@ func AssembleHunterV7CandidateCoins(signals []local.V7SignalOutput, direction st
 			LongTags:   nil,
 			ShortTags:  nil,
 
-			V7SignalID:         sig.SignalID,
-			V7Stack:            sig.Stack,
-			V7LifecycleState:   sig.LifecycleState,
-			V7TriggerPrice:     sig.TriggerPrice,
-			V7ATR15mPct:        sig.ATR15mPct,
-			V7SetupType:        string(sig.SetupType),
-			V7Status:           string(sig.Status),
-			V7AIPriority:       sig.AIPriority,
-			V7SetupScore:       sig.SetupScore,
-			V7RiskScore:        sig.RiskScore,
-			V7LiquidityScore:   sig.LiquidityScore,
-			V7TimingScore:      sig.TimingScore,
-			V7RegimeFitScore:   sig.RegimeFitScore,
-			V7RiskLevel:        string(sig.RiskLevel),
-			V7EntryMode:        string(sig.EntryMode),
-			V7MarketShape:      string(sig.MarketShape),
-			V7EntrySignal:      string(sig.EntrySignal),
-			V7ExecutionQuality: string(sig.ExecutionQuality),
-			V7MarketRegime:     string(sig.MarketRegime),
-			V7Confidence:       sig.Confidence,
-			V7ReasonCodes:      append([]string{}, sig.ReasonCodes...),
-			V7RiskTags:         append([]string{}, sig.RiskTags...),
-			V7RequiredConfirms: append([]string{}, sig.RequiredConfirms...),
-			V7EntryZone:        sig.EntryZone,
-			V7Invalidation:     sig.Invalidation,
-			V7Targets:          append([]local.V7Target{}, sig.Targets...),
+			V7SignalID:          sig.SignalID,
+			V7Stack:             sig.Stack,
+			V7GenericFallback:   sig.GenericFallback,
+			V7LifecycleState:    sig.LifecycleState,
+			V7TriggerPrice:      sig.TriggerPrice,
+			V7ATR15mPct:         sig.ATR15mPct,
+			V7SetupType:         string(sig.SetupType),
+			V7Status:            string(sig.Status),
+			V7AIPriority:        sig.AIPriority,
+			V7SetupScore:        sig.SetupScore,
+			V7RiskScore:         sig.RiskScore,
+			V7LiquidityScore:    sig.LiquidityScore,
+			V7TimingScore:       sig.TimingScore,
+			V7RegimeFitScore:    sig.RegimeFitScore,
+			V7RiskLevel:         string(sig.RiskLevel),
+			V7EntryMode:         string(sig.EntryMode),
+			V7MarketShape:       string(sig.MarketShape),
+			V7EntrySignal:       string(sig.EntrySignal),
+			V7ExecutionQuality:  string(sig.ExecutionQuality),
+			V7MarketRegime:      string(sig.MarketRegime),
+			V7Confidence:        sig.Confidence,
+			V7ReasonCodes:       append([]string{}, sig.ReasonCodes...),
+			V7RiskTags:          append([]string{}, sig.RiskTags...),
+			V7RequiredConfirms:  append([]string{}, sig.RequiredConfirms...),
+			V7EntryZone:         sig.EntryZone,
+			V7Invalidation:      sig.Invalidation,
+			V7Targets:           append([]local.V7Target{}, sig.Targets...),
 			V7ConfirmSummary:    sig.ConfirmSummary.Clone(),
 			V7PriceContext:      sig.PriceCtx,
 			V7DerivativesCtx:    sig.DerivativesCtx,
@@ -825,21 +830,21 @@ func AssembleHunterV7CandidateCoins(signals []local.V7SignalOutput, direction st
 			V7Readiness:         sig.ExecutionReadiness,
 			V7ExecutionContext:  sig.ExecutionContext,
 			V7ConfirmTimeframes: cloneV7TimeframeMap(sig.ConfirmTimeframes),
-			V7TP0Price:         sig.TP0Price,
-			V7TP0RR:            sig.TP0RR,
-			V7TP0TimeWindow:    sig.TP0TimeWindow,
-			V7TP0Method:        sig.TP0Method,
-			V7TP1Price:         sig.TP1Price,
-			V7TP1RR:            sig.TP1RR,
-			V7TP1TimeWindow:    sig.TP1TimeWindow,
-			V7TP1Method:        sig.TP1Method,
-			V7TP2Price:         sig.TP2Price,
-			V7TP2RR:            sig.TP2RR,
-			V7TP2TimeWindow:    sig.TP2TimeWindow,
-			V7TP2Method:        sig.TP2Method,
-			V7TPPlan:           sig.TPPlan,
-			V7VWAP15m:          vwap15m,
-			V7QuoteVolume24h:   sig.QuoteVolume24h,
+			V7TP0Price:          sig.TP0Price,
+			V7TP0RR:             sig.TP0RR,
+			V7TP0TimeWindow:     sig.TP0TimeWindow,
+			V7TP0Method:         sig.TP0Method,
+			V7TP1Price:          sig.TP1Price,
+			V7TP1RR:             sig.TP1RR,
+			V7TP1TimeWindow:     sig.TP1TimeWindow,
+			V7TP1Method:         sig.TP1Method,
+			V7TP2Price:          sig.TP2Price,
+			V7TP2RR:             sig.TP2RR,
+			V7TP2TimeWindow:     sig.TP2TimeWindow,
+			V7TP2Method:         sig.TP2Method,
+			V7TPPlan:            sig.TPPlan,
+			V7VWAP15m:           vwap15m,
+			V7QuoteVolume24h:    sig.QuoteVolume24h,
 		}
 		cc.V7RRReferencePrice = hunterV7T2RRReferencePrice(cc.V7Stack, cc.Direction, cc.V7EntryZone)
 		if entry, ok := store.LookupV7Setup(hunterV7ClassRegistry(geometry), cc.V7SetupType); ok {
@@ -988,6 +993,13 @@ func classifyHunterV7CandidateTierWithGeometry(coin CandidateCoin, geometry Hunt
 	tier, reason := classifyHunterV7CandidateTierRules(coin, geometry)
 	if coin.V7Stack == local.V7StackT2 && tier == "EXECUTABLE" {
 		tier, reason = hunterV7T2MaxTier, "t2_tier_cap_reviewable"
+	}
+	// U18b: the generic fallback classifier's tier ceiling is REVIEWABLE.
+	// The tier spec already withholds every EXECUTABLE path (no Ready /
+	// NearConfirm rules); this clamp is defense in depth so no future
+	// rule change can promote a fallback row to EXECUTABLE.
+	if coin.V7GenericFallback && tier == "EXECUTABLE" {
+		tier, reason = "REVIEWABLE", "generic_fallback_tier_cap_reviewable"
 	}
 	if coin.V7ClassAdmission == store.V7AdmissionShadowOnly && (tier == "EXECUTABLE" || tier == "REVIEWABLE") {
 		return "WATCH", "class_shadow_only"

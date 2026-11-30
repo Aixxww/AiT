@@ -41,7 +41,8 @@ type HunterV7FinalistRefresh struct {
 // hunterV7FinalistTierRank orders finalists by their assembly tier and
 // market-immediate enterability (U15): non-conditional, non-vetoed EXECUTABLE
 // candidates refresh first, followed by other EXECUTABLE, then non-conditional
-// REVIEWABLE, then conditional/waiting REVIEWABLE, then WATCH.
+// REVIEWABLE, then conditional/waiting REVIEWABLE, then generic-fallback
+// REVIEWABLE (U18b: strictly below every dedicated REVIEWABLE), then WATCH.
 func hunterV7FinalistTierRank(c CandidateCoin) int {
 	conditionalOrVetoed := c.V7ConditionalEntry || HunterV7CandidateHasMarketOpenRegimeVeto(c) || len(c.V7ScanGuardBlocks) > 0
 	switch strings.ToUpper(c.V7ExecutionTier) {
@@ -51,14 +52,17 @@ func hunterV7FinalistTierRank(c CandidateCoin) int {
 		}
 		return 1
 	case "REVIEWABLE":
+		if c.V7GenericFallback {
+			return 4
+		}
 		if !conditionalOrVetoed {
 			return 2
 		}
 		return 3
 	case "WATCH":
-		return 4
-	default:
 		return 5
+	default:
+		return 6
 	}
 }
 

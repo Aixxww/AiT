@@ -80,6 +80,12 @@ const (
 	V7SetupDisplacementLong      V7SetupType = "displacement_momentum_long"
 	V7SetupRangeExpansion        V7SetupType = "range_expansion_event"
 
+	// U18b generic fallback classifier setups: emitted by the router's
+	// post-module fallback for clean directional movers no dedicated
+	// module matched. Never EXECUTABLE (tier spec + kernel clamp).
+	V7SetupGenericMomentumLong   V7SetupType = "generic_momentum_long"
+	V7SetupGenericBreakdownShort V7SetupType = "generic_breakdown_short"
+
 	// v8 new modules (Phase 2 P1-D)
 	V7SetupIntradayScalp     V7SetupType = "intraday_scalp_long"
 	V7SetupVolatilitySqueeze V7SetupType = "volatility_squeeze_breakout"
@@ -254,6 +260,12 @@ type V7SymbolContext struct {
 	// Amplitude & range expansion (added for mover recall improvement)
 	Amplitude24h     float64 // (High24h - Low24h) / Low24h * 100
 	RangeExpansion1h float64 // 1h trueRange / median 20h trueRange
+	// U18b: trailing-60m amplitude and directional efficiency over the
+	// last 4 closed 15m bars (same window as the U18a rolling range
+	// numerator; efficiency = |net 60m move| / 60m range, the U16
+	// "clean mover" definition). Zero when fewer than 5 15m bars exist.
+	Amplitude60m     float64
+	Efficiency60m    float64
 	Velocity5m       float64 // latest 5m close-to-close change %
 	Velocity15m      float64 // latest 15m close-to-close change %
 	VolumeBurst5m    float64 // latest 5m volume / recent average
@@ -457,6 +469,12 @@ const V7StackT2 = "t2"
 type V7SignalOutput struct {
 	SignalID string `json:"signal_id,omitempty"`
 	Stack    string `json:"stack,omitempty"` // "" = native, V7StackT2 = Task-2 module
+	// GenericFallback (U18b) marks signals emitted by the router's generic
+	// directional-mover fallback classifier rather than a dedicated
+	// module. It drives the kernel tier clamp (REVIEWABLE at most) and
+	// the U15 prompt-sort demotion below dedicated REVIEWABLE rows.
+	// omitempty keeps dedicated signals' serialization byte-identical.
+	GenericFallback bool `json:"generic_fallback,omitempty"`
 	// LifecycleState is the Task-2 event state (WATCH / ARMED / TRIGGERED, U1).
 	LifecycleState string         `json:"lifecycle_state,omitempty"`
 	Symbol         string         `json:"symbol"`

@@ -72,7 +72,8 @@ func TestHTF122FamilyTable(t *testing.T) {
 	fam := store.V7HTFFamilies()
 	trend := []string{"leader_momentum_long", "short_squeeze_long", "displacement_momentum_long", "mms_trend_ride_long", "mms_squeeze_engine_long", "intraday_scalp_long",
 		"trend_breakout_long", "accumulation_breakout_long", "volatility_squeeze_breakout", "pre_breakout_watch", "pre_squeeze_watch",
-		"alt_ladder_momentum_long", "alt_ladder_breakdown_short", "breakdown_momentum_short", "relative_weakness_short"}
+		"alt_ladder_momentum_long", "alt_ladder_breakdown_short", "breakdown_momentum_short", "relative_weakness_short",
+		"generic_momentum_long", "generic_breakdown_short"}
 	counter := []string{"panic_reversal_long", "pullback_reversal_long", "whale_flow_reversal", "funding_reversal", "mms_bottom_wake_long", "accumulation_watch",
 		"distribution_short", "long_squeeze_short", "range_reversion"}
 	for _, s := range trend {

@@ -235,6 +235,23 @@ var hunterV7BreakoutLongTierSpec = hunterV7SetupTierSpec{
 	},
 }
 
+// hunterV7GenericFallbackTierSpec covers the U18b generic fallback setups
+// (generic_momentum_long / generic_breakdown_short). It deliberately has
+// NO Ready and NO NearConfirm rules: the fallback is the weakest evidence
+// class in the system and its tier ceiling is REVIEWABLE, never
+// EXECUTABLE. (classifyHunterV7CandidateTierWithGeometry additionally
+// clamps any EXECUTABLE verdict for V7GenericFallback candidates as
+// defense in depth.) The floors sit just below the displacement
+// reviewable rule: a qualifying with-trend clean mover (post-weight
+// SetupScore ~50-70, AIPriority ~50-65) reaches REVIEWABLE, while a
+// counter-trend mover in a hostile regime (regime weight 0.4-0.5) usually
+// stays below the AIPriority floor and lands WATCH — by design.
+var hunterV7GenericFallbackTierSpec = hunterV7SetupTierSpec{
+	Reviewable: []hunterV7TierRule{
+		{MinAIPriority: 45, MinSetupScore: 45, MinTimingScore: 45, RiskBelow: 55, MinLiquidity: 50, Reason: "generic_fallback_reviewable"},
+	},
+}
+
 var hunterV7SetupTierSpecs = map[string]hunterV7SetupTierSpec{
 	"trend_breakout_long":         hunterV7BreakoutLongTierSpec,
 	"accumulation_breakout_long":  hunterV7BreakoutLongTierSpec,
@@ -244,6 +261,8 @@ var hunterV7SetupTierSpecs = map[string]hunterV7SetupTierSpec{
 	"pre_squeeze_watch":           hunterV7WatchStateTierSpec,
 	"pre_distribution_watch":      hunterV7WatchStateTierSpec,
 	"accumulation_watch":          hunterV7WatchStateTierSpec,
+	"generic_momentum_long":       hunterV7GenericFallbackTierSpec,
+	"generic_breakdown_short":     hunterV7GenericFallbackTierSpec,
 	"alt_ladder_momentum_long": {
 		EarlyWatch: []hunterV7TierRule{
 			{

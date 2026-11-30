@@ -81,6 +81,14 @@ func DefaultV7SignalClassRegistry() map[string]V7SignalClassEntry {
 		"short_squeeze_long":         h(V7ClassImpulse),
 		"long_squeeze_short":         h(V7ClassImpulse),
 		"range_expansion_event":      h(V7ClassImpulse),
+		// U18b generic fallback classifier: IMPULSE so U10's entry-zone
+		// tolerance band and continuation trigger price apply; provisional
+		// like its closest analog (range_expansion_event) — a new,
+		// deliberately weakest evidence class. Admission stays tradable:
+		// the REVIEWABLE ceiling is enforced by the kernel tier spec and
+		// clamp, not by shadow_only.
+		"generic_momentum_long":   h(V7ClassImpulse),
+		"generic_breakdown_short": h(V7ClassImpulse),
 		// trend_breakout_long (native twin of confirmed_breakout) stays
 		// tradable: owner decision 2026-11-18, OD-14 shadow-only covers the
 		// T2 confirmed_breakout_long/_short only (currently trading family,

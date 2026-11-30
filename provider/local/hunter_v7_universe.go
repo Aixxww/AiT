@@ -499,6 +499,19 @@ func buildSymbolContext(sym string, ss *datafetch.SymbolSnapshot, snap *datafetc
 		}
 	}
 
+	// U18b: trailing-60m amplitude + directional efficiency over the last
+	// 4 closed 15m bars — the gate inputs of the generic fallback
+	// classifier (hunter_v7_mod_generic_fallback.go). Same window and
+	// anchor as the U18a rolling features above, so the fallback's
+	// "clean mover" definition is the U16/U18a one by construction.
+	if bars15m, ok := klines["15m"]; ok && len(bars15m) >= 5 {
+		kb15m := datafetchKlinesToKlineBar(bars15m)
+		if amp, eff, ok := v7Trailing60mAmplitudeEfficiency(kb15m); ok {
+			ctx.Amplitude60m = amp
+			ctx.Efficiency60m = eff
+		}
+	}
+
 	// Amplitude 24h: (High - Low) / Low * 100
 	ctx.Amplitude24h = symbolAmplitude24h(ss)
 	ctx.Velocity5m = symbolKlineVelocityPct(ss, "5m")
@@ -1051,6 +1064,37 @@ func v7RollingRangeExpansion1h(kb15m, kb1h []klineBar) (float64, bool) {
 		}
 	}
 	return (hi - lo) / medianTR, true
+}
+
+// v7Trailing60mAmplitudeEfficiency returns the trailing-60m amplitude
+// (percent) and directional efficiency over the last 4 bars: amplitude =
+// (max high − min low) / min low × 100 across the window; efficiency =
+// |last close − anchor close| / (max high − min low), where the anchor is
+// the close 4 bars before the last (the v7RollingChangePct anchor, so the
+// net move spans exactly the window). ok=false with fewer than 5 bars, a
+// non-positive low/anchor, or a zero range. (U18b.)
+func v7Trailing60mAmplitudeEfficiency(bars []klineBar) (ampPct, efficiency float64, ok bool) {
+	if len(bars) < 5 {
+		return 0, 0, false
+	}
+	window := bars[len(bars)-4:]
+	hi, lo := window[0].High, window[0].Low
+	for _, b := range window[1:] {
+		if b.High > hi {
+			hi = b.High
+		}
+		if b.Low < lo {
+			lo = b.Low
+		}
+	}
+	anchor := bars[len(bars)-5].Close
+	last := bars[len(bars)-1].Close
+	if lo <= 0 || anchor <= 0 || hi <= lo {
+		return 0, 0, false
+	}
+	ampPct = (hi - lo) / lo * 100
+	efficiency = mathAbs(last-anchor) / (hi - lo)
+	return ampPct, efficiency, true
 }
 
 // medianFloat64 returns the median of a float64 slice (copies and sorts).

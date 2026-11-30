@@ -23,14 +23,18 @@ const (
 	// ThemeEventLong / ThemeEventShort group the direction-aware
 	// range_expansion_event setup (U17a): the same event setup can fire long
 	// or short, so each direction gets its own bucket.
-	ThemeEventLong  SignalTheme = "event_long"
-	ThemeEventShort SignalTheme = "event_short"
-	ThemeRangeBound SignalTheme = "range_bound"
-	ThemeSqueeze    SignalTheme = "squeeze"
+	ThemeEventLong    SignalTheme = "event_long"
+	ThemeEventShort   SignalTheme = "event_short"
+	ThemeRangeBound   SignalTheme = "range_bound"
+	ThemeSqueeze      SignalTheme = "squeeze"
 	ThemeAccumulation SignalTheme = "accumulation"
-	ThemeFunding    SignalTheme = "funding"
-	ThemeScalp      SignalTheme = "scalp"
-	ThemeUnknown    SignalTheme = "unknown"
+	ThemeFunding      SignalTheme = "funding"
+	ThemeScalp        SignalTheme = "scalp"
+	ThemeUnknown      SignalTheme = "unknown"
+	// ThemeGenericFallback (U18b): the generic fallback classifier's own
+	// correlation bucket, so the per-theme cap applies to fallback rows
+	// as one family without diluting dedicated themes.
+	ThemeGenericFallback SignalTheme = "generic_fallback"
 )
 
 // CorrelationFilter limits the number of signals per thematic bucket.
@@ -93,6 +97,8 @@ func (cf *CorrelationFilter) ClassifyTheme(sig *V7SignalOutput) SignalTheme {
 		return ThemeSqueeze
 	case V7SetupIntradayScalp:
 		return ThemeScalp
+	case V7SetupGenericMomentumLong, V7SetupGenericBreakdownShort:
+		return ThemeGenericFallback
 	default:
 		return ThemeUnknown
 	}
