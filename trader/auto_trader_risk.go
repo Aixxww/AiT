@@ -1889,6 +1889,25 @@ type hunterV7GuardOutcome struct {
 	Err                      error
 	Candidate                *kernel.CandidateCoin
 	SoleClosedBarConfirmCode string
+	BlockedReasonCode        string
+}
+
+func (at *AutoTrader) recordV7RegimeVeto(ctx *kernel.Context, candidate *kernel.CandidateCoin, decision *kernel.Decision, stage string, ts time.Time) {
+	if at == nil || at.store == nil || at.store.HunterV7Signal() == nil || candidate == nil {
+		return
+	}
+	cycleNum := at.cycleNumber
+	if cycleNum <= 0 && ctx != nil && ctx.CallCount > 0 {
+		cycleNum = ctx.CallCount
+	}
+	action := ""
+	if decision != nil {
+		action = decision.Action
+	}
+	rec := kernel.BuildHunterV7RegimeVetoRecord(*candidate, at.conditionalEntryEnabled(), stage, action, cycleNum, ts)
+	if err := at.store.HunterV7Signal().CreateRegimeVetoVerdict(&rec); err != nil {
+		logger.Warnf("⚠️ [%s] Failed to persist V7 regime veto verdict (%s %s %s): %v", at.name, rec.Symbol, rec.Stage, rec.Reason, err)
+	}
 }
 
 func (at *AutoTrader) validateHunterV7ExecutionGuard(ctx *kernel.Context, decision *kernel.Decision) error {
@@ -1898,16 +1917,22 @@ func (at *AutoTrader) validateHunterV7ExecutionGuard(ctx *kernel.Context, decisi
 // validateHunterV7ExecutionGuardAtFirePrice runs the execution guard on the U9
 // conditional-fire path using the fire-time symbol price (when > 0) for live
 // entry-zone and confirmation checks rather than the stale t0 decision.Price
-// (U10b Fix 3).
+// (U10b Fix 3). Marks fromConditionalFire=true so U13's direct-market-open
+// counter-trend veto does not block conditional entries that legitimately fire
+// on their trigger.
 func (at *AutoTrader) validateHunterV7ExecutionGuardAtFirePrice(ctx *kernel.Context, decision *kernel.Decision, firePrice float64) error {
-	return at.evaluateHunterV7ExecutionGuardAtPrice(ctx, decision, firePrice).Err
+	return at.evaluateHunterV7ExecutionGuardInternal(ctx, decision, firePrice, true).Err
 }
 
 func (at *AutoTrader) evaluateHunterV7ExecutionGuard(ctx *kernel.Context, decision *kernel.Decision) hunterV7GuardOutcome {
-	return at.evaluateHunterV7ExecutionGuardAtPrice(ctx, decision, 0)
+	return at.evaluateHunterV7ExecutionGuardInternal(ctx, decision, 0, false)
 }
 
 func (at *AutoTrader) evaluateHunterV7ExecutionGuardAtPrice(ctx *kernel.Context, decision *kernel.Decision, firePrice float64) hunterV7GuardOutcome {
+	return at.evaluateHunterV7ExecutionGuardInternal(ctx, decision, firePrice, firePrice > 0)
+}
+
+func (at *AutoTrader) evaluateHunterV7ExecutionGuardInternal(ctx *kernel.Context, decision *kernel.Decision, firePrice float64, fromConditionalFire bool) hunterV7GuardOutcome {
 	if ctx == nil || decision == nil || !at.isHunterV7Strategy() {
 		return hunterV7GuardOutcome{}
 	}
@@ -2034,16 +2059,38 @@ func (at *AutoTrader) evaluateHunterV7ExecutionGuardAtPrice(ctx *kernel.Context,
 		}
 		return hunterV7GuardOutcome{Err: confirmErr, Candidate: candidate}
 	}
-	if err := validateHunterV7RiskTagCombos(candidate, decision); err != nil {
+	if err := validateHunterV7RiskTagCombosOnly(candidate, decision); err != nil {
 		return hunterV7GuardOutcome{Err: err, Candidate: candidate}
 	}
-
-	// Stage C (explicit position mutation).
-	at.capHunterV7LowLiquidityPosition(decision, candidate)
 
 	if err := at.validateHunterV7PostSizingGuardChecksAtPrice(ctx, candidate, decision, firePrice); err != nil {
 		return hunterV7GuardOutcome{Err: err, Candidate: candidate}
 	}
+
+	// U13: Regime-direction asymmetry — a candidate marked counter-trend by
+	// regime_against_direction is NOT eligible for a direct MARKET open,
+	// regardless of tier (EXECUTABLE included). Conditional paths (#162/U11
+	// stamped registration, U9 sole-closed-bar reroute above, U12 LLM-trigger
+	// registration, and conditional fire-time execution) remain eligible.
+	// Absent/unknown markers are treated as non-counter-trend and logged at debug.
+	if !fromConditionalFire && !(decision.HunterV7ConditionalEntry && candidate.V7ConditionalEntry) {
+		isCounterTrend, markerKnown := kernel.HunterV7CandidateCounterTrend(*candidate)
+		if !markerKnown {
+			logger.Debugf("[HUNTER V7 U13] %s %s (%s): regime_against_direction marker absent/unknown (market_regime=%q, stack=%q); treating as non-counter-trend",
+				candidate.V7SetupType, decision.Symbol, decision.Action, candidate.V7MarketRegime, candidate.V7Stack)
+		} else if isCounterTrend {
+			return hunterV7GuardOutcome{
+				Err: fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: counter-trend candidate (%s, market_regime=%s) is not eligible for direct market open (%s)",
+					candidate.V7SetupType, decision.Symbol, store.V7RiskTagRegimeAgainstDirection, candidate.V7MarketRegime, store.V7BlockedReasonCounterTrendMarketOpenForbidden),
+				Candidate:         candidate,
+				BlockedReasonCode: store.V7BlockedReasonCounterTrendMarketOpenForbidden,
+			}
+		}
+	}
+
+	// Stage C (explicit position mutation) — applied only after all pure guards pass.
+	applyHunterV7RiskSizingPolicy(candidate, decision)
+	at.capHunterV7LowLiquidityPosition(decision, candidate)
 
 	return hunterV7GuardOutcome{Candidate: candidate}
 }

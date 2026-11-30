@@ -934,6 +934,32 @@ func (e *StrategyEngine) hunterV7PromptItems(ctx *Context, positionSymbols map[s
 		coin.V7ExecutionTier = tier
 		coin.V7TierReason = reason
 		hunterV7SyncLadderReboundConditionalStamp(&coin, geometry)
+		// U13: record prompt-final counter-trend market-open veto verdict for
+		// open-reviewable non-stamped candidates (same stage+reason pattern as
+		// U1 RR verdicts). Absent/unknown markers are treated as non-counter-trend
+		// and logged at debug level.
+		coin.V7RegimeVetoVerdict = nil
+		if !coin.V7ConditionalEntry && (strings.EqualFold(tier, "EXECUTABLE") || strings.EqualFold(tier, "REVIEWABLE")) {
+			isCT, markerKnown := HunterV7CandidateCounterTrend(coin)
+			if !markerKnown {
+				logger.Debugf("[HUNTER V7 U13] prompt_final %s %s (%s): regime_against_direction marker absent/unknown (market_regime=%q, stack=%q); treating as non-counter-trend",
+					coin.V7SetupType, coin.Symbol, coin.Direction, coin.V7MarketRegime, coin.V7Stack)
+			} else if isCT {
+				cycleNum := ctx.CallCount
+				if cycleNum <= 0 {
+					cycleNum = e.v7CycleCounter
+				}
+				ts := ctx.PromptTime
+				if ts.IsZero() {
+					ts = time.Now().UTC()
+				}
+				rec := buildHunterV7RegimeVetoRecord(coin, geometry, store.V7RegimeVetoStagePromptFinal, cycleNum, ts)
+				coin.V7RegimeVetoVerdict = &rec
+				if e != nil && e.v7RegimeVetoRecorder != nil {
+					e.v7RegimeVetoRecorder(rec)
+				}
+			}
+		}
 		// P1-4B shadow: observe whale_flow second-confirmation hypothesis
 		// across rounds. Shadow only — never changes the tier or the prompt.
 		if data != nil {

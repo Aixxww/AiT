@@ -137,6 +137,11 @@ type CandidateCoin struct {
 	// V7TierReason is backend_rr_infeasible, rr_below_floor, or rr_unknown.
 	// Nil otherwise. Observability only: never read by gates or prompts.
 	V7RRVerdict               *store.HunterV7RRVerdictRecord `json:"-"`
+	// V7RegimeVetoVerdict carries the structured U13 counter-trend market-open
+	// veto record (stage + reason) when a candidate is open-reviewable
+	// (EXECUTABLE/REVIEWABLE), non-stamped, and marked regime_against_direction.
+	// Nil for all non-counter-trend or WATCH/REJECTED/stamped candidates.
+	V7RegimeVetoVerdict       *store.HunterV7RegimeVetoRecord `json:"-"`
 	// V7AssembledTier / V7AssembledReason keep the assembly verdict after
 	// FinalizeHunterV7Tiers has replaced V7ExecutionTier / V7TierReason with
 	// the prompt-final verdict (#86). Empty until finalization; read only
@@ -499,8 +504,9 @@ type StrategyEngine struct {
 	squareClient     *square.Client              // nil when square_heat not configured
 	marketEnv        *market.MarketEnvironment   // cached market regime classification (ADX-based)
 	snapshotEngine   *SnapshotEngine             // nil = use legacy coin sources
-	v7SignalRecorder    local.V7SignalRecorder      // optional callback for funnel attribution
-	v7RRVerdictRecorder HunterV7RRVerdictRecorder   // optional callback for infeasible-RR verdict diagnostics
+	v7SignalRecorder     local.V7SignalRecorder      // optional callback for funnel attribution
+	v7RRVerdictRecorder  HunterV7RRVerdictRecorder   // optional callback for infeasible-RR verdict diagnostics
+	v7RegimeVetoRecorder HunterV7RegimeVetoRecorder  // optional callback for U13 counter-trend market-open veto diagnostics
 	v7ExpectedR      hunterV7ERState             // U7 shadow E[R] calibration (nil = none)
 	v7CycleCounter   int                         // incremented each scoring call for recorder
 	v7WatchState     *local.V7SignalStateManager // cross-cycle watch upgrade tracker
@@ -718,7 +724,9 @@ func (e *StrategyEngine) scoreFromSnapshot(snap *datafetch.Snapshot) ([]Candidat
 // CandidateCoin while preserving the rich signal context for the AI prompt.
 func (e *StrategyEngine) hunterV7SignalsToCandidateCoins(signals []local.V7SignalOutput, direction string) []CandidateCoin {
 	cands := AssembleHunterV7CandidateCoins(signals, direction, e.hunterV7ExecutionGeometry())
-	e.recordV7RRVerdicts(cands, HunterV7RRVerdictStageAssembly, e.v7CycleCounter, time.Now().UTC())
+	now := time.Now().UTC()
+	e.recordV7RRVerdicts(cands, HunterV7RRVerdictStageAssembly, e.v7CycleCounter, now)
+	e.recordV7RegimeVetoVerdicts(cands, store.V7RegimeVetoStageAssembly, e.v7CycleCounter, now)
 	// U7: shadow E[R] after tiering; nothing downstream reads it.
 	if cal := e.V7ExpectedRCalibration(); cal != nil {
 		HunterV7StampExpectedR(cands, cal, HunterV7RecordTagOptionsFromConfig(e.config).Tags)
@@ -826,6 +834,13 @@ func AssembleHunterV7CandidateCoins(signals []local.V7SignalOutput, direction st
 		// U11 / P1-1 (F5): native ladder rebound pullback conditional rows stamp
 		// strictly at assembly when v7_conditional_entry.enabled is true.
 		hunterV7StampLadderReboundConditionalAtAssembly(&cc, geometry)
+		// U13: surface counter-trend market-open veto verdict at assembly for
+		// open-reviewable non-stamped candidates (tier stays unchanged so the
+		// LLM still sees the candidate and may choose a conditional expression).
+		if HunterV7CandidateHasMarketOpenRegimeVeto(cc) {
+			rec := buildHunterV7RegimeVetoRecord(cc, geometry, store.V7RegimeVetoStageAssembly, 0, time.Time{})
+			cc.V7RegimeVetoVerdict = &rec
+		}
 		// U10 / P1-2 assembly-layer out-of-zone marking (marking only: no
 		// tier, RR, or routing change from this flag).
 		if cc.V7PriceContext != nil && cc.V7PriceContext.Last > 0 {

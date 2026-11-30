@@ -541,6 +541,12 @@ func NewAutoTrader(config AutoTraderConfig, st *store.Store, userID string) (*Au
 				logger.Warnf("⚠️ [%s] Failed to persist V7 RR verdict (%s %s): %v", config.Name, rec.Symbol, rec.Reason, err)
 			}
 		})
+
+		strategyEngine.SetV7RegimeVetoRecorder(func(rec store.HunterV7RegimeVetoRecord) {
+			if err := st.HunterV7Signal().CreateRegimeVetoVerdict(&rec); err != nil {
+				logger.Warnf("⚠️ [%s] Failed to persist V7 regime veto verdict (%s %s): %v", config.Name, rec.Symbol, rec.Reason, err)
+			}
+		})
 	}
 
 	return &AutoTrader{

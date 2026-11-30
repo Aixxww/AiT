@@ -112,6 +112,7 @@ func (e *StrategyEngine) finalizeHunterV7Tiers(ctx *Context, positionSymbols map
 		// execution guard reads the exact same facts the LLM prompt rendered,
 		// without aliasing slices/pointers that the guard may later mutate.
 		c.V7RRVerdict = cloneHunterV7RRVerdict(it.Coin.V7RRVerdict)
+		c.V7RegimeVetoVerdict = cloneHunterV7RegimeVetoVerdict(it.Coin.V7RegimeVetoVerdict)
 		c.V7ConfirmSummary = it.Coin.V7ConfirmSummary.Clone()
 		c.V7PriceContext = cloneHunterV7PriceContext(it.Coin.V7PriceContext)
 		c.V7ReasonCodes = cloneStringSlice(it.Coin.V7ReasonCodes)

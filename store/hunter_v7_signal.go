@@ -125,9 +125,10 @@ func NewHunterV7SignalStore(db *gorm.DB) *HunterV7SignalStore {
 	return &HunterV7SignalStore{db: db}
 }
 
-// initTables creates the hunter_v7_signal_records and hunter_v7_rr_verdicts tables if they don't exist.
+// initTables creates the hunter_v7_signal_records, hunter_v7_rr_verdicts, and
+// hunter_v7_regime_veto_verdicts tables if they don't exist.
 func (s *HunterV7SignalStore) initTables() error {
-	return s.db.AutoMigrate(&HunterV7SignalRecord{}, &HunterV7RRVerdictRecord{})
+	return s.db.AutoMigrate(&HunterV7SignalRecord{}, &HunterV7RRVerdictRecord{}, &HunterV7RegimeVetoRecord{})
 }
 
 // CreateBatch inserts multiple signal records in a single transaction.

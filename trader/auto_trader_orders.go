@@ -94,6 +94,25 @@ func (at *AutoTrader) executeDecisionWithRecord(ctx *kernel.Context, decision *k
 			return fmt.Errorf("❌ [HUNTER V7 CONDITIONAL] %s %s blocked: open decision with trigger must register via conditional path, never market-open (%s)",
 				decision.Symbol, decision.Action, store.V7BlockedReasonLLMTriggerConditionalFailed)
 		}
+		// U13 defense-in-depth: a counter-trend candidate (regime_against_direction)
+		// must never execute a direct MARKET open even if executeDecisionWithRecord
+		// is invoked directly without runGuardedDecision.
+		if at.isHunterV7Strategy() && ctx != nil {
+			if cand := hunterV7CandidateForDecision(ctx, decision); cand != nil {
+				isCT, markerKnown := kernel.HunterV7CandidateCounterTrend(*cand)
+				if !markerKnown {
+					logger.Debugf("[HUNTER V7 U13] execute_order %s %s (%s): regime_against_direction marker absent/unknown (market_regime=%q, stack=%q); treating as non-counter-trend",
+						cand.V7SetupType, decision.Symbol, decision.Action, cand.V7MarketRegime, cand.V7Stack)
+				} else if isCT {
+					if actionRecord != nil {
+						actionRecord.BlockedReasonCode = store.V7BlockedReasonCounterTrendMarketOpenForbidden
+					}
+					at.recordV7RegimeVeto(ctx, cand, decision, store.V7RegimeVetoStageExecutionOrder, time.Now().UTC())
+					return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: counter-trend candidate (%s, market_regime=%s) is not eligible for direct market open (%s)",
+						cand.V7SetupType, decision.Symbol, store.V7RiskTagRegimeAgainstDirection, cand.V7MarketRegime, store.V7BlockedReasonCounterTrendMarketOpenForbidden)
+				}
+			}
+		}
 		if side == "long" {
 			return at.executeOpenLongWithRecord(ctx, decision, actionRecord)
 		}
