@@ -16,12 +16,21 @@ const (
 	ThemeLongMomentum  SignalTheme = "long_momentum"
 	ThemeLongReversal  SignalTheme = "long_reversal"
 	ThemeShortReversal SignalTheme = "short_reversal"
-	ThemeRangeBound    SignalTheme = "range_bound"
-	ThemeSqueeze       SignalTheme = "squeeze"
-	ThemeAccumulation  SignalTheme = "accumulation"
-	ThemeFunding       SignalTheme = "funding"
-	ThemeScalp         SignalTheme = "scalp"
-	ThemeUnknown       SignalTheme = "unknown"
+	// ThemeShortMomentum groups short-side momentum/breakdown setups (U17a):
+	// previously these fell into ThemeUnknown and competed with long setups
+	// for the same 3 slots.
+	ThemeShortMomentum SignalTheme = "short_momentum"
+	// ThemeEventLong / ThemeEventShort group the direction-aware
+	// range_expansion_event setup (U17a): the same event setup can fire long
+	// or short, so each direction gets its own bucket.
+	ThemeEventLong  SignalTheme = "event_long"
+	ThemeEventShort SignalTheme = "event_short"
+	ThemeRangeBound SignalTheme = "range_bound"
+	ThemeSqueeze    SignalTheme = "squeeze"
+	ThemeAccumulation SignalTheme = "accumulation"
+	ThemeFunding    SignalTheme = "funding"
+	ThemeScalp      SignalTheme = "scalp"
+	ThemeUnknown    SignalTheme = "unknown"
 )
 
 // CorrelationFilter limits the number of signals per thematic bucket.
@@ -43,17 +52,37 @@ func DefaultCorrelationFilter() *CorrelationFilter {
 }
 
 // ClassifyTheme assigns a thematic bucket to a signal.
+//
+// U17a: every registered router module maps to a directional theme; only
+// genuinely unclassifiable input (nil signal, unknown setup, or a
+// direction-less range_expansion_event) returns ThemeUnknown. The
+// regression sentinel TestU17a_AllRegisteredModulesMapToKnownTheme fails
+// if a future module is added without a mapping here.
 func (cf *CorrelationFilter) ClassifyTheme(sig *V7SignalOutput) SignalTheme {
 	if sig == nil {
 		return ThemeUnknown
 	}
 	switch sig.SetupType {
-	case V7SetupLeaderMomentumLong, V7SetupTrendBreakoutLong, V7SetupDisplacementLong:
+	case V7SetupLeaderMomentumLong, V7SetupTrendBreakoutLong, V7SetupDisplacementLong,
+		V7SetupAltLadderLong, V7SetupMMSTrendRideLong, V7SetupMMSSqueezeLong:
 		return ThemeLongMomentum
-	case V7SetupPullbackLong, V7SetupPanicReversalLong, V7SetupShortSqueezeLong:
+	case V7SetupPullbackLong, V7SetupPanicReversalLong, V7SetupShortSqueezeLong,
+		V7SetupMMSBottomWakeLong:
 		return ThemeLongReversal
 	case V7SetupDistributionShort, V7SetupLongSqueezeShort:
 		return ThemeShortReversal
+	case V7SetupAltLadderShort, V7SetupBreakdownShort, V7SetupRelativeWeaknessShort:
+		return ThemeShortMomentum
+	case V7SetupRangeExpansion:
+		// Direction-aware: the same event setup fires both directions, and
+		// a long event must never evict (or be evicted by) a short one.
+		if sig.Direction == V7DirShort {
+			return ThemeEventShort
+		}
+		if sig.Direction == V7DirLong {
+			return ThemeEventLong
+		}
+		return ThemeUnknown
 	case V7SetupRangeReversion:
 		return ThemeRangeBound
 	case V7SetupAccumulationLong, V7SetupAccumulationWatch, V7SetupWhaleFlow:
@@ -67,6 +96,18 @@ func (cf *CorrelationFilter) ClassifyTheme(sig *V7SignalOutput) SignalTheme {
 	default:
 		return ThemeUnknown
 	}
+}
+
+// lessV7SignalPriority orders signals for LLM-facing selection: highest
+// AIPriority first, ties broken by symbol ascending so selection is fully
+// deterministic (U17a: FilterByCorrelation previously sorted on priority
+// alone while iterating a map of theme buckets, so equal-priority ties
+// resolved non-deterministically run to run).
+func lessV7SignalPriority(a, b V7SignalOutput) bool {
+	if a.AIPriority != b.AIPriority {
+		return a.AIPriority > b.AIPriority
+	}
+	return a.Symbol < b.Symbol
 }
 
 // FilterByCorrelation keeps at most maxPerTheme signals per theme, selected
@@ -93,11 +134,11 @@ func (cf *CorrelationFilter) FilterByCorrelation(signals []V7SignalOutput) []V7S
 		b.signals = append(b.signals, sig)
 	}
 
-	// Sort each bucket by AIPriority desc, keep top maxPerTheme
+	// Sort each bucket by AIPriority desc (symbol tie-break), keep top maxPerTheme
 	var result []V7SignalOutput
 	for _, b := range themeBuckets {
 		sort.Slice(b.signals, func(i, j int) bool {
-			return b.signals[i].AIPriority > b.signals[j].AIPriority
+			return lessV7SignalPriority(b.signals[i], b.signals[j])
 		})
 		limit := cf.maxPerTheme
 		if limit > len(b.signals) {
@@ -106,9 +147,9 @@ func (cf *CorrelationFilter) FilterByCorrelation(signals []V7SignalOutput) []V7S
 		result = append(result, b.signals[:limit]...)
 	}
 
-	// Sort result by AIPriority desc
+	// Sort result by AIPriority desc (symbol tie-break)
 	sort.Slice(result, func(i, j int) bool {
-		return result[i].AIPriority > result[j].AIPriority
+		return lessV7SignalPriority(result[i], result[j])
 	})
 
 	return result
