@@ -17,6 +17,18 @@ package local
 //   - explicit wait/watch semantics  -> wait_only / context_only
 
 var hunterV7TagCatalogExt = map[string]HunterV7TagDefinition{
+	// ---- Generic fallback (U18b) ----
+	"generic_fallback":            tagDef("generic_fallback", "reason_code", "state", "neutral", V7TagActionReviewableOnly, "Signal comes from the generic directional-mover fallback classifier (U18b): no dedicated setup matched this symbol, but it is a clean trailing-60m directional mover. Weakest evidence class in the system — REVIEWABLE at most, never executable directly, and ranked below every dedicated REVIEWABLE row."),
+	"clean_60m_directional_mover": tagDef("clean_60m_directional_mover", "reason_code", "price", "mixed", V7TagActionEvidence, "Trailing-60m amplitude >= 3% with directional efficiency >= 0.6 (net move / range): a clean one-way mover, not chop."),
+	"generic_momentum_long":       tagDef("generic_momentum_long", "reason_code", "state", "bullish", V7TagActionEvidence, "Fallback setup: clean 60m upward mover with no dedicated long setup matched."),
+	"generic_breakdown_short":     tagDef("generic_breakdown_short", "reason_code", "state", "bearish", V7TagActionEvidence, "Fallback setup: clean 60m downward mover with no dedicated short setup matched."),
+	"amplitude_60m_strong":        tagDef("amplitude_60m_strong", "reason_code", "price", "mixed", V7TagActionEvidence, "Trailing-60m amplitude >= 6% — an extreme one-hour move."),
+	"amplitude_60m_major":         tagDef("amplitude_60m_major", "reason_code", "price", "mixed", V7TagActionEvidence, "Trailing-60m amplitude 4.5-6% — a major one-hour move."),
+	"amplitude_60m_event":         tagDef("amplitude_60m_event", "reason_code", "price", "mixed", V7TagActionEvidence, "Trailing-60m amplitude 3-4.5% — a clear one-hour move above the fallback gate."),
+	"efficiency_60m_strong":       tagDef("efficiency_60m_strong", "reason_code", "price", "mixed", V7TagActionEvidence, "Directional efficiency >= 0.85: the 60m move is almost entirely one-way."),
+	"efficiency_60m_solid":        tagDef("efficiency_60m_solid", "reason_code", "price", "mixed", V7TagActionEvidence, "Directional efficiency 0.7-0.85: the 60m move is predominantly one-way."),
+	"efficiency_60m_clean":        tagDef("efficiency_60m_clean", "reason_code", "price", "mixed", V7TagActionEvidence, "Directional efficiency 0.6-0.7: the 60m move clears the clean-mover gate."),
+
 	// ---- LSR (long/short ratio) ----
 	// relative_weakness_short vocabulary (2026-07-27).
 	"rs_deep_4h_bleed":            tagDef("rs_deep_4h_bleed", "reason_code", "price", "bearish", V7TagActionEvidence, "Symbol is down more than 8% on 4h while the market holds — deep relative weakness."),

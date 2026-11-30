@@ -258,6 +258,20 @@ func (r *V7Router) RouteDetailed(universe []V7SymbolContext, regime V7MarketRegi
 		cfg.WatchStateManager.RecordModuleConversions(regime, allSignals)
 	}
 
+	// U18b: generic fallback for symbols no dedicated module matched.
+	// Emitted here — after the module loop (and the module-only breaker
+	// feed above) and before conflict resolution — so fallback signals
+	// flow through the same passes (incl. AssessV7Risk / U13),
+	// ResolveV7Conflicts, RouteV7SignalsForLLM and the module-outcome
+	// builder (a fallback-covered symbol no longer emits module_no_match).
+	matchedSymbols := make(map[string]bool, len(allSignals))
+	for _, sig := range allSignals {
+		if sig.Symbol != "" {
+			matchedSymbols[sig.Symbol] = true
+		}
+	}
+	allSignals = append(allSignals, emitV7GenericFallbacks(universe, matchedSymbols, regime, passes)...)
+
 	// Two append idioms coexist in the modules (raw append vs appendIfMissing),
 	// so a signal can accumulate duplicate tags. Normalize here — one place —
 	// so every consumer (prompt JSON, store, validate) sees each tag once.

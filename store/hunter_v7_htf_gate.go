@@ -49,6 +49,11 @@ var v7HTFFamilies = map[string]string{
 	// Weakness (trend side)
 	"breakdown_momentum_short": V7HTFFamilyTrend,
 	"relative_weakness_short":  V7HTFFamilyTrend,
+	// Generic fallback (U18b): a directional continuation classifier, so
+	// it belongs to the trend family — a fallback row never opens against
+	// the 1h/4h structure.
+	"generic_momentum_long":   V7HTFFamilyTrend,
+	"generic_breakdown_short": V7HTFFamilyTrend,
 
 	// Reversal repair
 	"panic_reversal_long":    V7HTFFamilyCounterTrend,

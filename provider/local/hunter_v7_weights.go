@@ -246,4 +246,28 @@ var regimeWeightMatrix = map[regimeWeightKey]float64{
 	{V7RegimeMixed, V7SetupMMSBottomWakeLong}:         1.0,
 	{V7RegimeMixed, V7SetupMMSTrendRideLong}:          1.0,
 	{V7RegimeMixed, V7SetupMMSSqueezeLong}:            1.0,
+
+	// ===== Generic Fallback (U18b) =====
+	// Deliberately sub-0.8 everywhere: the fallback is the weakest
+	// evidence class. Viable with-trend (0.8), damped counter-trend
+	// (0.4–0.5; U13 still stamps and caps those), weak in range/chop.
+	// TrendContinuation resolves through the Compression entries.
+	{V7RegimeTrendUp, V7SetupGenericMomentumLong}:       0.8,
+	{V7RegimeTrendUp, V7SetupGenericBreakdownShort}:     0.5,
+	{V7RegimeTrendDown, V7SetupGenericMomentumLong}:     0.5,
+	{V7RegimeTrendDown, V7SetupGenericBreakdownShort}:   0.8,
+	{V7RegimeRange, V7SetupGenericMomentumLong}:         0.3,
+	{V7RegimeRange, V7SetupGenericBreakdownShort}:       0.3,
+	{V7RegimePanicDump, V7SetupGenericMomentumLong}:     0.4,
+	{V7RegimePanicDump, V7SetupGenericBreakdownShort}:   0.7,
+	{V7RegimePullback, V7SetupGenericMomentumLong}:      0.5,
+	{V7RegimePullback, V7SetupGenericBreakdownShort}:    0.8,
+	{V7RegimeManiaPump, V7SetupGenericMomentumLong}:     0.8,
+	{V7RegimeManiaPump, V7SetupGenericBreakdownShort}:   0.4,
+	{V7RegimeCompression, V7SetupGenericMomentumLong}:   0.6,
+	{V7RegimeCompression, V7SetupGenericBreakdownShort}: 0.6,
+	{V7RegimeRotation, V7SetupGenericMomentumLong}:      0.7,
+	{V7RegimeRotation, V7SetupGenericBreakdownShort}:    0.7,
+	{V7RegimeMixed, V7SetupGenericMomentumLong}:         0.6,
+	{V7RegimeMixed, V7SetupGenericBreakdownShort}:       0.6,
 }
