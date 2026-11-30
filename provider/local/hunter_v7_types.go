@@ -630,6 +630,10 @@ type V7RouteResult struct {
 	WatchSignals     []V7SignalOutput
 	OutputSignals    []V7SignalOutput
 	PotentialPool    []V7PotentialCandidate
+	// DroppedSignals lists every signal a router stage removed, with its
+	// exact first-failing-stage reason (U17b). Conflict losers are in
+	// here only: they never reach RawSignals.
+	DroppedSignals []V7DroppedSignal
 }
 
 // V7ScoreResult is the detailed Hunter v7 scoring result used for attribution.
@@ -640,6 +644,9 @@ type V7ScoreResult struct {
 	Signals       []V7SignalOutput
 	PotentialPool []V7PotentialCandidate
 	Attribution   V7AttributionSummary
+	// DroppedSignals mirrors V7RouteResult.DroppedSignals (U17b) so the
+	// engine can hand exact router drop reasons to the record builder.
+	DroppedSignals []V7DroppedSignal
 	// ConflictResolutions lists the symbols the U3 final pass resolved.
 	ConflictResolutions []V7ConflictResolution
 }

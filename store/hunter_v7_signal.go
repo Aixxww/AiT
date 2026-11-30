@@ -189,6 +189,11 @@ type HunterV7LatestCycleSummary struct {
 	StatusCounts  map[string]int          `json:"status_counts"`
 	QualityCounts map[string]int          `json:"data_quality_counts"`
 	TopVetoes     []HunterV7CountedReason `json:"top_vetoes"`
+	// RouterDroppedCounts separates router-dropped rows from module-rejected
+	// ones (U17b): reason -> count. Router-dropped rows still count under
+	// TierCounts["REJECTED"] (their tier), this map is the separation.
+	RouterDroppedCounts map[string]int `json:"router_dropped_counts"`
+	RouterDroppedTotal  int            `json:"router_dropped_total"`
 }
 
 type HunterV7CountedReason struct {
@@ -355,13 +360,36 @@ func (s *HunterV7SignalStore) SetupRegimeOutcomeStats(from, to time.Time, minSam
 	return out, nil
 }
 
+// hunterV7RouterDropReasons is the U17b router-drop reason set, mirrored
+// from provider/local V7RouterDropReasons. store cannot import local (local
+// imports store), so the strings are duplicated here; the kernel
+// cross-check test asserts the two sets agree.
+var hunterV7RouterDropReasons = map[string]bool{
+	"router_min_priority":       true,
+	"router_correlation_cap":    true,
+	"router_max_output_cap":     true,
+	"router_final_conflict":     true,
+	"router_direction_filtered": true,
+}
+
+// IsRouterDropped reports whether a persisted record is a router-dropped
+// row: one of the five U17b reasons, or a legacy BLANK row (pre-U17b
+// ExecutionTier "" — the audit proved 100% of BLANK rows are router
+// drops). Module-rejected and post-tier REJECTED rows are not router drops.
+func (r HunterV7SignalRecord) IsRouterDropped() bool {
+	if r.ExecutionTier == "" {
+		return true
+	}
+	return hunterV7RouterDropReasons[r.TierReason] || hunterV7RouterDropReasons[r.BlockedGate]
+}
+
 // LatestCycleSummary returns explainable counts for the newest persisted
 // timestamp. It is safe for the dashboard and deliberately labels its scope
 // so a partial database page cannot be mistaken for a full exchange scan.
 func (s *HunterV7SignalStore) LatestCycleSummary() (HunterV7LatestCycleSummary, error) {
 	summary := HunterV7LatestCycleSummary{
 		TierCounts: map[string]int{}, StatusCounts: map[string]int{},
-		QualityCounts: map[string]int{},
+		QualityCounts: map[string]int{}, RouterDroppedCounts: map[string]int{},
 	}
 	var latest HunterV7SignalRecord
 	if err := s.db.Order("timestamp DESC").Limit(1).Find(&latest).Error; err != nil {
@@ -389,6 +417,19 @@ func (s *HunterV7SignalStore) LatestCycleSummary() (HunterV7LatestCycleSummary, 
 			quality = "UNREPORTED"
 		}
 		summary.QualityCounts[quality]++
+		// U17b: router-dropped rows are counted separately by exact reason
+		// instead of being conflated with module-rejected rows.
+		if record.IsRouterDropped() {
+			reason := record.TierReason
+			if reason == "" {
+				reason = record.BlockedGate
+			}
+			if reason == "" {
+				reason = "router_dropped"
+			}
+			summary.RouterDroppedCounts[reason]++
+			summary.RouterDroppedTotal++
+		}
 		if record.BlockedGate != "" {
 			vetoes[record.BlockedGate]++
 		} else if tier == "REJECTED" && record.TierReason != "" {
@@ -439,7 +480,9 @@ func (s *HunterV7SignalStore) RecentSignals(limit int) ([]HunterV7SignalRecord, 
 	var records []HunterV7SignalRecord
 	err := s.db.
 		Order("timestamp DESC").
-		Order("CASE execution_tier WHEN 'EXECUTABLE' THEN 1 WHEN 'REVIEWABLE' THEN 2 WHEN 'WATCH' THEN 3 WHEN 'REJECTED' THEN 4 ELSE 5 END").
+		// U17b: legacy "" rows (pre-U17b BLANK) rank as REJECTED, never
+		// below it; new router-dropped rows already carry Tier REJECTED.
+		Order("CASE execution_tier WHEN 'EXECUTABLE' THEN 1 WHEN 'REVIEWABLE' THEN 2 WHEN 'WATCH' THEN 3 WHEN 'REJECTED' THEN 4 WHEN '' THEN 4 ELSE 5 END").
 		Order("ai_priority DESC").
 		Order("id DESC").
 		Limit(limit).

@@ -267,17 +267,26 @@ func (r *V7Router) RouteDetailed(universe []V7SymbolContext, regime V7MarketRegi
 		allSignals[i].RequiredConfirms = dedupeV7Tags(allSignals[i].RequiredConfirms)
 	}
 
-	// Resolve conflicts (same symbol, opposite directions)
+	// Resolve conflicts (same symbol, opposite directions). Losers are
+	// attributed here (U17b): they never reach RawSignals, so the drop
+	// list is their only trace.
+	preConflict := append([]V7SignalOutput{}, allSignals...)
 	allSignals = ResolveV7Conflicts(allSignals)
+	dropped := v7RouterDroppedSignals(preConflict, allSignals, V7RouterDropFinalConflict)
 
 	// U17a ordering: the per-theme correlation cap runs BEFORE the global
 	// MaxOutput diversify cap, so one theme can no longer evict other
 	// themes before being culled itself (Run-2 Cycle 23: diversify filled
 	// all 10 slots with ThemeUnknown setups, evicting funding rows, and
 	// the correlation filter then threw away 5 of those 10, leaving 5).
-	confirmed := filterV7SignalsForLLMPriority(allSignals, cfg)
-	confirmed = applyV7CorrelationFilter(confirmed, cfg)
-	confirmed = capV7SignalsForLLM(confirmed, cfg)
+	// RouteV7SignalsForLLM is the attributed form of this chain (U17b).
+	confirmed, stageDropped := RouteV7SignalsForLLM(allSignals, cfg)
+	dropped = append(dropped, stageDropped...)
+	if len(dropped) > 0 {
+		counts := v7RouterDropCounts(dropped)
+		log.Printf("🗑️ Hunter v7 router dropped %d: min_priority=%d correlation_cap=%d max_output_cap=%d final_conflict=%d",
+			len(dropped), counts[V7RouterDropMinPriority], counts[V7RouterDropCorrelationCap], counts[V7RouterDropMaxOutputCap], counts[V7RouterDropFinalConflict])
+	}
 	watches := BuildV7PreMoveRadar(universe, regime, cfg)
 	out := appendV7WatchSignals(confirmed, watches, cfg)
 	raw := append([]V7SignalOutput{}, allSignals...)
@@ -291,6 +300,7 @@ func (r *V7Router) RouteDetailed(universe []V7SymbolContext, regime V7MarketRegi
 		WatchSignals:     watches,
 		OutputSignals:    out,
 		PotentialPool:    potentialPool,
+		DroppedSignals:   dropped,
 	}
 }
 

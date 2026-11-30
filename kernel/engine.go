@@ -611,12 +611,30 @@ func (e *StrategyEngine) V7ExpectedRCalibration() *HunterV7ERCalibration {
 }
 
 // buildV7SignalRecords merges raw V7 signals with kernel tier classification.
-func (e *StrategyEngine) buildV7SignalRecords(signals []local.V7SignalOutput, candidates []CandidateCoin) []local.V7SignalRecord {
+// drops carries the router's exact drop reasons (U17b) and direction is the
+// configured assembly direction ("" / "BOTH" = no direction filtering).
+func (e *StrategyEngine) buildV7SignalRecords(signals []local.V7SignalOutput, candidates []CandidateCoin, drops []local.V7DroppedSignal, direction string) []local.V7SignalRecord {
 	var cfg *store.StrategyConfig
 	if e != nil {
 		cfg = e.config
 	}
-	return BuildHunterV7SignalRecordsTagged(signals, candidates, HunterV7RecordTagOptionsFromConfig(cfg))
+	opts := HunterV7RecordTagOptionsFromConfig(cfg)
+	opts.RouterDropReasons = hunterV7RouterDropReasonMap(drops)
+	opts.HunterDirection = direction
+	return BuildHunterV7SignalRecordsTagged(signals, candidates, opts)
+}
+
+// hunterV7RouterDropReasonMap indexes router drop reasons by signal key for
+// the record builder (U17b).
+func hunterV7RouterDropReasonMap(drops []local.V7DroppedSignal) map[string]string {
+	if len(drops) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(drops))
+	for _, d := range drops {
+		out[local.V7RouterDropKey(d.Signal)] = string(d.Reason)
+	}
+	return out
 }
 
 // HunterV7BlockedGate determines where a signal was blocked in the funnel.
@@ -701,7 +719,7 @@ func (e *StrategyEngine) scoreFromSnapshot(snap *datafetch.Snapshot) ([]Candidat
 			if len(rawSignals) == 0 {
 				rawSignals = signals
 			}
-			e.v7SignalRecorder(v7cfg.CycleNumber, e.buildV7SignalRecords(rawSignals, candidates), v7Result.Regime)
+			e.v7SignalRecorder(v7cfg.CycleNumber, e.buildV7SignalRecords(rawSignals, candidates, v7Result.DroppedSignals, coinSource.HunterDirection), v7Result.Regime)
 		}
 
 	case "ai500":
