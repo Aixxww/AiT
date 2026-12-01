@@ -88,12 +88,13 @@ Keep the JSON `reasoning` field under 320 characters. For Hunter v7 wait decisio
 
 ## Field Description
 
-- `action`: open_long | open_short | close_long | close_short | hold | wait
+- `action`: open_long | open_short | close_long | close_short | hold | wait | update_stop_loss | update_take_profit | partial_close
 - `confidence`: 0-100 (opening recommended ≥ 75)
 - Required when opening: leverage, position_size_usd, price, stop_loss, take_profit, confidence
 - `position_size_usd` is already notional exposure. Do not output `margin × leverage × leverage`; use only the intended notional exposure.
 - `price` for open orders must be the current executable reference price used for RR checks, not a distant target or stale signal price
 - `hold` and `wait` are no-op actions: they do not change stop-loss, take-profit, leverage, or position size. If profit protection requires action, output a risk-reducing `close_long`/`close_short`; otherwise output `hold` without claiming that stops were tightened.
+- Position management for an OPEN position: `update_stop_loss` (requires `stop_loss`; may tighten the planned stop or move it into profit, but the backend rejects a stop wider than the original plan), `update_take_profit` (requires `take_profit`), `partial_close` (requires `close_ratio`: the fraction of the position to close, between 0 and 1). These act on the symbol's open position and are validated against the live mark; an invalid level is rejected, not adjusted.
 - `blocked_reason_code` (REQUIRED when action is `wait`): one of `entry_not_in_zone`, `rr_insufficient`, `confirmation_missing`, `oi_too_low`, `funding_crowded`, `account_risk`, `backend_guard_risk`, `no_reviewable_candidate`. Do NOT use free-text reasoning to replace this field.
 - `no_reviewable_candidate` is valid ONLY when Tier Summary has EXECUTABLE=0 and REVIEWABLE=0. If any EXECUTABLE/REVIEWABLE exists, use the real blocker such as `entry_not_in_zone`, `rr_insufficient`, `confirmation_missing`, or `backend_guard_risk`.
 - Required when opening a Hunter v7 candidate: copy `hunter_v7_signal_json.signal_id` into `selected_hunter_v7_signal_id`, and include `selected_hunter_v7_tier`, `selected_hunter_v7_setup`, and `effective_rr_after_cap`.
@@ -133,7 +134,7 @@ Keep the JSON `reasoning` field under 320 characters. For Hunter v7 wait decisio
 - 止损：目标距离 ≥ 2.50%（最低 2.00% + 0.50% 入场漂移），避免漂移击穿后端下限。若唯一 blocker 是止损距离，且结构失效位未破、确认已过、cap 内 RR 仍通过：把止损放宽到该缓冲（绝不低于最低值 +0.10%），按 RR 重算 TP，缩仓开出；修复后仍不通过才输出 backend_guard_risk。
 - TP0 与追踪由后端保护器执行，你不需要也不能手动追踪：tp0_price 存在时是第一保护目标，保护器在 TP0 平掉 35% 仓位并把剩余止损移到保本 +0.1%；剩余仓位由保护器的动态追踪止损保护：MFE 达到 0.5R 后，止损跟随最佳价格、保持 0.4R 距离（R = 保护器基础风险 35% ROE，不是计划止损距离），并叠加下文的利润锁定。take_profit_plan 里的减仓区间与 trailing_basis 只是计划参考，不是保护器的执行方式。
 - 账户回撤只影响仓位、重复交易冷却与同币冷却，绝不构成全局 wait。
-- 持仓管理（后端保护器按同一配置执行）：Peak ≥ 5% ROE 后回到保本/亏损，先减险；Peak ≥ 10% ROE 回吐约 50%，或 Peak ≥ 15% ROE 回吐约 45%，保护性平仓，除非 5m 与 15m 同时给出明确延续证据；当前 PnL ≥ 8% ROE 可执行 TP0 部分止盈并推保本；开仓 15 分钟内 PnL ≤ -8% ROE，或任意时刻 ≤ -12% ROE，为硬失效。逐候选的第一出场以 payload 的 first_exit_r / first_exit_rule 为准（按保护器参考杠杆计；保护器轮询执行，实际出场可过冲）。上述档位之外，只在计划止损、硬失效或 5m+15m 双周期结构反转时平仓（微利噪声 Peak < 5.7% ROE 或 raw_move < 1% 价格位移 时尤其如此）；其余情况持有并经受正常回撤，判断标准是"若此刻空仓，这个结构还值得开仓吗"。
+- 持仓管理（后端保护器按同一配置执行）：Peak ≥ 5% ROE 后回到保本/亏损，先减险；Peak ≥ 10% ROE 回吐约 50%，或 Peak ≥ 15% ROE 回吐约 45%，保护性平仓，除非 5m 与 15m 同时给出明确延续证据；当前 PnL ≥ 8% ROE 可执行 TP0 部分止盈并推保本；开仓 15 分钟内 PnL ≤ -8% ROE，或任意时刻 ≤ -12% ROE，为硬失效。逐候选的第一出场以 payload 的 first_exit_r / first_exit_rule 为准（按保护器参考杠杆计；保护器轮询执行，实际出场可过冲）。你也可以对已有持仓直接下 update_stop_loss（收紧计划止损或推入盈利区，后端拒绝比原计划更宽的止损）、update_take_profit、partial_close（按 close_ratio 分批平仓，余仓保护自动按剩余数量重挂）。上述档位之外，只在计划止损、硬失效或 5m+15m 双周期结构反转时平仓（微利噪声 Peak < 5.7% ROE 或 raw_move < 1% 价格位移 时尤其如此）；其余情况持有并经受正常回撤，判断标准是"若此刻空仓，这个结构还值得开仓吗"。
 
 ## §5 输出契约
 上文 Output Format 是解析器校验的契约，本段只补充它未写明的内容。每个 wait 恰好一个 blocked_reason_code。后端按 signal_id / symbol / direction / setup / tier 结构化匹配开仓，必须从候选原样复制。对 REVIEWABLE 候选输出 wait 时，在 reasoning 中写明缺失的确认、周期与失效价；触发价只写进 trigger 对象，不得只写在文字里。开仓前以 live_price_timing 的市价几何复核入场时机。 条件开仓（open_long / open_short 带 trigger 对象）时，price 设为 trigger_price，stop_loss 与 take_profit 须从 trigger_price 起算有效，且 trigger.required_close 只填现有词表中的确认代码（价位只填 trigger_price），并给 expires_in_bars 与 action_if_triggered。

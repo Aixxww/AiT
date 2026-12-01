@@ -50,16 +50,38 @@ func validateDecision(d *Decision, accountEquity float64, btcEthLeverage, altcoi
 
 func validateDecisionForMode(d *Decision, accountEquity float64, btcEthLeverage, altcoinLeverage int, btcEthPosRatio, altcoinPosRatio float64, hunterScoreMap map[string]HunterScoreInfo, priceMap map[string]float64, rrFloor DecisionRRFloor, minOpenConfidence int, feeNetCostPct float64, allowU12LLMTrigger bool) error {
 	validActions := map[string]bool{
-		"open_long":   true,
-		"open_short":  true,
-		"close_long":  true,
-		"close_short": true,
-		"hold":        true,
-		"wait":        true,
+		"open_long":          true,
+		"open_short":         true,
+		"close_long":         true,
+		"close_short":        true,
+		"hold":               true,
+		"wait":               true,
+		"update_stop_loss":   true,
+		"update_take_profit": true,
+		"partial_close":      true,
 	}
 
 	if !validActions[d.Action] {
 		return fmt.Errorf("invalid action: %s", d.Action)
+	}
+
+	// U26 position-management actions: parameter sanity only. Whether a
+	// position exists, which side it is, and whether the new level sits on
+	// the correct side of the live mark are execution-time checks (the
+	// validator has no position view).
+	switch d.Action {
+	case "update_stop_loss":
+		if d.StopLoss <= 0 {
+			return fmt.Errorf("update_stop_loss requires stop_loss > 0")
+		}
+	case "update_take_profit":
+		if d.TakeProfit <= 0 {
+			return fmt.Errorf("update_take_profit requires take_profit > 0")
+		}
+	case "partial_close":
+		if d.CloseRatio <= 0 || d.CloseRatio >= 1 {
+			return fmt.Errorf("partial_close requires 0 < close_ratio < 1 (got %.4f); use close_long/close_short to exit fully", d.CloseRatio)
+		}
 	}
 
 	if d.Action == "open_long" || d.Action == "open_short" {

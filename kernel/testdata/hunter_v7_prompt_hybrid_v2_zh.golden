@@ -89,12 +89,13 @@ Keep the JSON `reasoning` field under 320 characters. For Hunter v7 wait decisio
 
 ## Field Description
 
-- `action`: open_long | open_short | close_long | close_short | hold | wait
+- `action`: open_long | open_short | close_long | close_short | hold | wait | update_stop_loss | update_take_profit | partial_close
 - `confidence`: 0-100 (opening recommended ≥ 75)
 - Required when opening: leverage, position_size_usd, price, stop_loss, take_profit, confidence
 - `position_size_usd` is already notional exposure. Do not output `margin × leverage × leverage`; use only the intended notional exposure.
 - `price` for open orders must be the current executable reference price used for RR checks, not a distant target or stale signal price
 - `hold` and `wait` are no-op actions: they do not change stop-loss, take-profit, leverage, or position size. If profit protection requires action, output a risk-reducing `close_long`/`close_short`; otherwise output `hold` without claiming that stops were tightened.
+- Position management for an OPEN position: `update_stop_loss` (requires `stop_loss`; may tighten the planned stop or move it into profit, but the backend rejects a stop wider than the original plan), `update_take_profit` (requires `take_profit`), `partial_close` (requires `close_ratio`: the fraction of the position to close, between 0 and 1). These act on the symbol's open position and are validated against the live mark; an invalid level is rejected, not adjusted.
 - `blocked_reason_code` (REQUIRED when action is `wait`): one of `entry_not_in_zone`, `rr_insufficient`, `confirmation_missing`, `oi_too_low`, `funding_crowded`, `account_risk`, `backend_guard_risk`, `no_reviewable_candidate`. Do NOT use free-text reasoning to replace this field.
 - `no_reviewable_candidate` is valid ONLY when Tier Summary has EXECUTABLE=0 and REVIEWABLE=0. If any EXECUTABLE/REVIEWABLE exists, use the real blocker such as `entry_not_in_zone`, `rr_insufficient`, `confirmation_missing`, or `backend_guard_risk`.
 - Required when opening a Hunter v7 candidate: copy `hunter_v7_signal_v2_json.signal.signal_id` into `selected_hunter_v7_signal_id`, and include `selected_hunter_v7_tier` (`execution.tier`), `selected_hunter_v7_setup` (`signal.setup_type`), and `effective_rr_after_cap`.

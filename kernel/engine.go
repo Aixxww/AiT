@@ -314,6 +314,9 @@ func HunterV7PromptFinalKey(symbol, setupType string) string { return symbol + "
 type Decision struct {
 	Symbol string `json:"symbol"`
 	Action string `json:"action"` // Standard: "open_long", "open_short", "close_long", "close_short", "hold", "wait"
+	// Position-management actions (U26, ported from upstream Nofx):
+	// "update_stop_loss" (uses stop_loss), "update_take_profit" (uses
+	// take_profit), "partial_close" (uses close_ratio).
 	// Grid actions: "place_buy_limit", "place_sell_limit", "cancel_order", "cancel_all_orders", "pause_grid", "resume_grid", "adjust_grid"
 
 	// Opening position parameters
@@ -321,6 +324,10 @@ type Decision struct {
 	PositionSizeUSD float64 `json:"position_size_usd,omitempty"`
 	StopLoss        float64 `json:"stop_loss,omitempty"`
 	TakeProfit      float64 `json:"take_profit,omitempty"`
+
+	// CloseRatio is the fraction of the open position a partial_close
+	// decision closes (0 < ratio < 1). U26.
+	CloseRatio float64 `json:"close_ratio,omitempty"`
 
 	// Grid trading parameters
 	Price      float64 `json:"price,omitempty"`       // Limit order price (for grid)
