@@ -308,6 +308,17 @@ func (e *protectorEngine) choose(state *positionProtectionState, p protectorPos,
 		return protectionHardLossClose, dd
 	}
 	giveback := !state.GivebackDone
+	// U29: a position carrying planned TP prices (every hunter-v7 open)
+	// takes TP1/TP2 from those prices (see chooseWithPrices), not from
+	// the ROE staircase. The ROE levels sit at +6%/+12% ROE — a fraction
+	// of the planned price distance at working leverage — and fired
+	// first, bleeding winners out in slices before TP1 was ever reached
+	// (2026-12-01 SYRUP/TRUMP postmortem). For such positions the
+	// profit-lock givebacks become post-TP1 protection and the pre-TP1
+	// givebacks stand down; TP0, giveback-to-zero and the hard loss are
+	// unchanged. Positions without planned prices keep the legacy
+	// staircase exactly as before.
+	planned := state.PlannedTP1 > 0
 	// 2. Giveback to zero.
 	if giveback && p.peakGE(c.ProfitFloorPeak, peak) && cur <= 0 {
 		return protectionGivebackClose, dd
@@ -316,52 +327,56 @@ func (e *protectorEngine) choose(state *positionProtectionState, p protectorPos,
 	if !state.TP0Done && p.peakGE(c.TP0, peak) && p.ge(c.TP0, cur, move) && p.minMoveOK(c.TP0MinMove, cur, move) {
 		return protectionTP0, dd
 	}
-	// 4-5. High / mid profit lock.
-	if giveback && p.peakGE(c.ProfitLockHighPeak, peak) && cur > 0 && dd >= c.ProfitLockHighDrawdownPct {
+	// 4-5. High / mid profit lock (post-TP1 only when planned prices exist).
+	if giveback && (!planned || state.TP1Done) && p.peakGE(c.ProfitLockHighPeak, peak) && cur > 0 && dd >= c.ProfitLockHighDrawdownPct {
 		return protectionGivebackClose, dd
 	}
-	if giveback && p.peakGE(c.ProfitLockMidPeak, peak) && cur > 0 && dd >= c.ProfitLockMidDrawdownPct {
+	if giveback && (!planned || state.TP1Done) && p.peakGE(c.ProfitLockMidPeak, peak) && cur > 0 && dd >= c.ProfitLockMidDrawdownPct {
 		return protectionGivebackClose, dd
 	}
-	// 6-7. TP1.
-	if !state.TP1Done && p.ge(c.TP1, cur, move) && p.ge(c.TP1MinMove, cur, move) {
-		return protectionTP1, dd
-	}
-	if state.TP0Done && !state.TP1Done && p.peakGE(c.ProfitLockHighPeak, peak) && p.ge(c.TP0, cur, move) {
-		return protectionTP1, dd
-	}
-	// 8. TP2.
-	if state.TP1Done && !state.TP2Done && p.ge(c.TP2, cur, move) && p.ge(c.TP2MinMove, cur, move) {
-		return protectionTP2, dd
+	if !planned {
+		// 6-7. TP1 by level.
+		if !state.TP1Done && p.ge(c.TP1, cur, move) && p.ge(c.TP1MinMove, cur, move) {
+			return protectionTP1, dd
+		}
+		if state.TP0Done && !state.TP1Done && p.peakGE(c.ProfitLockHighPeak, peak) && p.ge(c.TP0, cur, move) {
+			return protectionTP1, dd
+		}
+		// 8. TP2 by level.
+		if state.TP1Done && !state.TP2Done && p.ge(c.TP2, cur, move) && p.ge(c.TP2MinMove, cur, move) {
+			return protectionTP2, dd
+		}
 	}
 	// 9. Trail after TP1.
 	if !state.TrailDone && state.TP1Done && p.peakGE(c.TP1, peak) && cur > 0 && dd >= c.TrailDrawdownPct {
 		return protectionTrailClose, dd
 	}
-	// 10-12. Pre-TP1 givebacks.
-	nearTP1Peak := c.NearTP1Peak
-	secondChance := c.NearTP1SecondChance
-	if giveback && !state.TP1Done &&
-		p.peakGE(nearTP1Peak, peak) &&
-		p.ge(c.TP1MinMove, cur, move) &&
-		p.ge(secondChance, cur, move) &&
-		rawAge >= c.PreTPMinHold() {
-		return protectionGivebackClose, dd
-	}
-	if giveback && !state.TP1Done &&
-		p.peakGE(nearTP1Peak, peak) &&
-		rawAge >= c.PreTPMinHold() &&
-		dd >= c.NearTP1GivebackPct &&
-		((p.ge(c.PreTPMinCurrent, cur, move) && p.ge(c.TP1MinMove, cur, move)) || p.le(c.NearTP1LossExit, cur, move)) {
-		return protectionGivebackClose, dd
-	}
-	if giveback && !state.TP1Done &&
-		p.peakGE(c.PreTPPeak, peak) &&
-		p.ge(c.PreTPMinCurrent, cur, move) &&
-		p.ge(c.TP1MinMove, cur, move) &&
-		rawAge >= c.PreTPMinHold() &&
-		dd >= c.PreTPGivebackPct {
-		return protectionGivebackClose, dd
+	if !planned {
+		// 10-12. Pre-TP1 givebacks.
+		nearTP1Peak := c.NearTP1Peak
+		secondChance := c.NearTP1SecondChance
+		if giveback && !state.TP1Done &&
+			p.peakGE(nearTP1Peak, peak) &&
+			p.ge(c.TP1MinMove, cur, move) &&
+			p.ge(secondChance, cur, move) &&
+			rawAge >= c.PreTPMinHold() {
+			return protectionGivebackClose, dd
+		}
+		if giveback && !state.TP1Done &&
+			p.peakGE(nearTP1Peak, peak) &&
+			rawAge >= c.PreTPMinHold() &&
+			dd >= c.NearTP1GivebackPct &&
+			((p.ge(c.PreTPMinCurrent, cur, move) && p.ge(c.TP1MinMove, cur, move)) || p.le(c.NearTP1LossExit, cur, move)) {
+			return protectionGivebackClose, dd
+		}
+		if giveback && !state.TP1Done &&
+			p.peakGE(c.PreTPPeak, peak) &&
+			p.ge(c.PreTPMinCurrent, cur, move) &&
+			p.ge(c.TP1MinMove, cur, move) &&
+			rawAge >= c.PreTPMinHold() &&
+			dd >= c.PreTPGivebackPct {
+			return protectionGivebackClose, dd
+		}
 	}
 	return protectionNone, dd
 }
@@ -532,7 +547,7 @@ func (e *protectorEngine) dynamicStopCandidate(state *positionProtectionState, p
 		maxFav = 0
 	}
 	stop := e.dyn.CalcDynamicStop(entry, base, mark, maxFav, now.Sub(state.OpenedAt), e.cfg.DynamicStopATRPercentile, p.Side == "long")
-	floor := e.profitFloorStop(p, entry, state.PeakPnLPct)
+	floor := e.effectiveProfitFloor(state, p, entry)
 	cand := 0.0
 	if isStopOnProtectiveSide(p.Side, stop, mark) {
 		cand = mostProtectiveStop(p.Side, cand, stop)
@@ -544,6 +559,37 @@ func (e *protectorEngine) dynamicStopCandidate(state *positionProtectionState, p
 		return 0, active
 	}
 	return cand, active
+}
+
+// effectiveProfitFloor is the profit-floor stop for this poll. U29: on
+// a position with planned TP prices whose TP1 has not been reached, the
+// floor engages only once the peak reaches the high profit-lock peak.
+// At the default +5% ROE peak threshold it locked the stop ~+3% ROE
+// from entry and stopped out the remainder of TRUMP (peak +5.17% ROE)
+// before its plan could work. After TP1, and on positions without
+// planned prices, the floor behaves exactly as before.
+func (e *protectorEngine) effectiveProfitFloor(state *positionProtectionState, p protectorPos, entry float64) float64 {
+	if state != nil && state.PlannedTP1 > 0 && !state.TP1Done &&
+		!p.peakGE(e.cfg.ProfitLockHighPeak, state.PeakPnLPct) {
+		return 0
+	}
+	return e.profitFloorStop(p, entry, state.PeakPnLPct)
+}
+
+// partialRebuildStopPrice picks the stop re-placed for the remainder
+// after a partial close. U29: when deferBreakeven is set (a TP0 partial
+// on a planned-TP position whose TP1 is still ahead), the breakeven
+// candidate is skipped and the most protective already-active stop is
+// kept — the caller re-places it resized to the remainder — so the
+// runner keeps its working room until TP1. With no active stop known
+// it falls back to the breakeven rebuild.
+func partialRebuildStopPrice(state *positionProtectionState, side string, entry, buffer float64, deferBreakeven bool) float64 {
+	if deferBreakeven && state != nil {
+		if active := mostProtectiveStop(side, state.ActiveStopLoss, state.DynamicStop); active > 0 {
+			return active
+		}
+	}
+	return rebuildStop(state, side, entry, buffer)
 }
 
 // rebuildStop is the stop placed after a partial: the breakeven stop, or

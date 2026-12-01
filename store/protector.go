@@ -179,7 +179,7 @@ const (
 	DefaultProtectorPreTPPeakROE          = 8.0
 	DefaultProtectorPreTPGivebackPct      = 80.0
 	DefaultProtectorPreTPMinHoldMin       = 20
-	DefaultProtectorTP0CloseRatio         = 0.35
+	DefaultProtectorTP0CloseRatio         = 0.20 // U29: was 0.35; TP0 is a feeler exit, keep 80% for the planned targets
 	DefaultProtectorTP1CloseRatio         = 0.40
 	DefaultProtectorTP2CloseRatio         = 0.50
 	DefaultProtectorGivebackCloseRatio    = 0.5

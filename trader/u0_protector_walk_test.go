@@ -70,7 +70,7 @@ func TestU0WalkATP0PartialThenMovedStop(t *testing.T) {
 	// the remainder's stop to entry +0.10%; the next dip exits there.
 	bars := synthLong(synthT0, [][3]float64{
 		{99.9, 100.1, 100.0},
-		{100.0, 100.9, 100.85}, // close +0.85% -> TP0 partial (35%)
+		{100.0, 100.9, 100.85}, // close +0.85% -> TP0 partial (20% since U29)
 		{100.0, 100.4, 100.05}, // low 100.0 <= 100.1 -> moved stop
 	})
 	row := walkLong(t, 100, 98, 104, 10, bars)
@@ -80,8 +80,9 @@ func TestU0WalkATP0PartialThenMovedStop(t *testing.T) {
 	if row.AExit != "moved_stop" || row.AMoves == 0 {
 		t.Fatalf("exit=%s moves=%d, want moved_stop", row.AExit, row.AMoves)
 	}
-	// 35% at 100.85 and 65% at 100.1, minus fees: a small positive R.
-	gross := 0.35*0.425 + 0.65*0.05
+	// 20% at 100.85 and 80% at 100.1, minus fees: a small positive R.
+	// (TP0 tranche was 35%/65% before U29.)
+	gross := 0.20*0.425 + 0.80*0.05
 	if row.A <= 0 || row.A >= gross {
 		t.Fatalf("A=%.4f, want 0 < A < gross %.4f (fees deducted)", row.A, gross)
 	}

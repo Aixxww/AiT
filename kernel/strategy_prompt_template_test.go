@@ -253,7 +253,7 @@ func TestHunterV7DoctrineTP0MatchesProtector(t *testing.T) {
 	e := NewStrategyEngine(loadStrategyTemplate(t, strategyTemplateRedesigned))
 	in := e.hunterV7DoctrineInputs()
 	en := hunterV7DoctrinePrompt(LangEnglish, in)
-	for _, want := range []string{"closes 35% of the position", "breakeven +0.1%", "once MFE reaches 0.5R", "best price at 0.4R", "base risk 35% ROE", "planning hints"} {
+	for _, want := range []string{"closes 20% of the position", "until TP1", "breakeven +0.1%", "once MFE reaches 0.5R", "best price at 0.4R", "base risk 35% ROE", "planning hints"} {
 		if !strings.Contains(en, want) {
 			t.Errorf("S4 lacks %q", want)
 		}
