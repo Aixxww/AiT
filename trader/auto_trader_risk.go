@@ -1111,10 +1111,33 @@ func (at *AutoTrader) decisionMaxTakeProfitPriceMovePct(decision *kernel.Decisio
 // capTakeProfitToTP1 bounds the take-profit to the configured max price move
 // from the entry. In geometry_repair=reject it never rewrites the TP: a TP
 // beyond the cap rejects the open instead (#92 / AUD-C2).
+//
+// U27: a hydrated failed-swing level cap (Decision.HunterV7TPLevelCap)
+// bounds the TP independently of the distance cap: for extension-tagged
+// candidates the TP may not be priced through a swing level the market
+// already tested and rejected. Same repair/reject contract.
 func (at *AutoTrader) capTakeProfitToTP1(decision *kernel.Decision, currentPrice float64, side string) (bool, error) {
-	maxMovePct := at.decisionMaxTakeProfitPriceMovePct(decision)
-	if decision == nil || maxMovePct <= 0 || currentPrice <= 0 || decision.TakeProfit <= 0 {
+	if decision == nil || currentPrice <= 0 || decision.TakeProfit <= 0 {
 		return false, nil
+	}
+	wasCapped := false
+	if decision.HunterV7TPLevelCap > 0 {
+		levelCap := decision.HunterV7TPLevelCap
+		beyond := (side == "long" && decision.TakeProfit > levelCap) ||
+			(side == "short" && decision.TakeProfit < levelCap)
+		if beyond {
+			if at.hunterV7GeometryRejectMode() {
+				return false, fmt.Errorf("❌ [HUNTER V7 CONTRACT] %s %s rejected: take_profit %.8f is beyond the failed-swing level cap %.8f (take_profit_beyond_level_cap)", decision.Symbol, decision.Action, decision.TakeProfit, levelCap)
+			}
+			logger.Infof("  ⚠ [RISK CONTROL] %s take_profit %.8f is beyond the failed-swing level cap %.8f; capping TP1 to the level",
+				decision.Symbol, decision.TakeProfit, levelCap)
+			decision.TakeProfit = levelCap
+			wasCapped = true
+		}
+	}
+	maxMovePct := at.decisionMaxTakeProfitPriceMovePct(decision)
+	if maxMovePct <= 0 {
+		return wasCapped, nil
 	}
 	maxMove := currentPrice * maxMovePct / 100
 	capped := 0.0
@@ -1129,7 +1152,7 @@ func (at *AutoTrader) capTakeProfitToTP1(decision *kernel.Decision, currentPrice
 		}
 	}
 	if capped <= 0 {
-		return false, nil
+		return wasCapped, nil
 	}
 	if at.hunterV7GeometryRejectMode() {
 		return false, fmt.Errorf("❌ [HUNTER V7 CONTRACT] %s %s rejected: take_profit %.8f is more than %.2f%% from entry %.8f (cap %.8f); geometry_repair=reject does not rewrite it (take_profit_beyond_cap)",

@@ -639,11 +639,11 @@
    "setup_type": "whale_flow_reversal",
    "status": "candidate",
    "setup_score": 55.2,
-   "risk_score": 8,
+   "risk_score": 38,
    "liquidity_score": 85,
    "timing_score": 77.21428284429766,
    "regime_fit_score": 53.6,
-   "ai_priority": 63.123570711074414,
+   "ai_priority": 60.123570711074414,
    "reason_codes": [
     "whale_flow_detected",
     "stealth_accumulation_breakout",
@@ -652,7 +652,9 @@
     "entry_open_now"
    ],
    "risk_tags": [
-    "crowding_elevated"
+    "crowding_elevated",
+    "extension_move_24h",
+    "extension_ema_stretch"
    ],
    "entry_mode": "wait_confirm",
    "entry_signal": "entry_open_now",
@@ -722,7 +724,7 @@
     "rr": 2.782026205362977
    },
    "confidence": "C",
-   "risk_level": "LOW",
+   "risk_level": "MEDIUM",
    "market_regime": "trend_up",
    "price_context": {
     "last": 1.1726,
@@ -752,7 +754,7 @@
    "execution_readiness": {
     "tier": "WATCH",
     "reason": "confirmation_missing_taker_flow_confirms_long",
-    "ready_score": 71.13980478500036,
+    "ready_score": 70.08980478500037,
     "window_health": 90,
     "entry_zone_position": 62.50000000000018,
     "price_deviation_pct": 0,
@@ -822,212 +824,6 @@
     "tp0_reduce_pct_max": 50,
     "move_stop_to_breakeven": true,
     "trailing_stop_mode": "after_tp0_partial",
-    "trailing_basis": [
-     "5m_ema20",
-     "15m_vwap",
-     "0.8-1.2atr15m"
-    ],
-    "trailing_distance_pct_min": 0.8,
-    "trailing_distance_pct_max": 1.2,
-    "stats_bucket": "tp0_tp1_no_sl"
-   }
-  },
-  {
-   "signal_id": "0|ESPORTSUSDT|SHORT|alt_ladder_breakdown_short",
-   "symbol": "ESPORTSUSDT",
-   "direction": "SHORT",
-   "setup_type": "alt_ladder_breakdown_short",
-   "status": "candidate",
-   "setup_score": 42,
-   "risk_score": 15,
-   "liquidity_score": 100,
-   "timing_score": 78,
-   "regime_fit_score": 33.5,
-   "ai_priority": 59.824999999999996,
-   "reason_codes": [
-    "alt_ladder_breakdown_short",
-    "alt_ladder_downshift_mid",
-    "alt_ladder_taker_sell",
-    "alt_ladder_long_flush",
-    "shape_distribution_short",
-    "entry_open_now"
-   ],
-   "risk_tags": [
-    "regime_against_direction",
-    "execution_stop_tightened"
-   ],
-   "entry_mode": "fast_confirm",
-   "market_shape": "shape_distribution_short",
-   "entry_signal": "entry_open_now",
-   "execution_quality": "ready",
-   "entry_zone": {
-    "lower": 0.03229170165129768,
-    "upper": 0.03486349646150497
-   },
-   "invalidation": {
-    "price": 0.03393775,
-    "reason": "execution_near_structure_stop_above_entry"
-   },
-   "targets": [
-    {
-     "price": 0.03062675,
-     "reason": "alt_ladder_downshift_target"
-    },
-    {
-     "price": 0.021417509813628124,
-     "reason": "tp1_median_1.5R_atr_structure"
-    },
-    {
-     "price": 0.0019613670251910006,
-     "reason": "tp2_3xATR1h_regime_mult"
-    }
-   ],
-   "required_confirmations": [
-    "live_price_in_entry_zone",
-    "taker_buy_15m_lt_0_48",
-    "5m_or_15m_close_below_trigger",
-    "taker_flow_not_flipping_against_direction"
-   ],
-   "confirmation_summary": {
-    "passed_hard": true,
-    "passed_review": false,
-    "missing_review": [
-     {
-      "code": "5m_or_15m_close_below_trigger",
-      "passed": false,
-      "actual": 0.03311,
-      "threshold": 0.03229170165129768,
-      "severity": "review_wait",
-      "reason": "short trigger has not cleared entry-zone lower bound on closed 5m/15m bar",
-      "evidence": {
-       "code": "5m_or_15m_close_below_trigger",
-       "passed": false,
-       "timeframe": "5m|15m",
-       "deciding_tf": "5m",
-       "bar_close": 0.03311,
-       "reference_edge": 0.03229170165129768,
-       "closed_only": true
-      }
-     }
-    ],
-    "bar_evidence": [
-     {
-      "code": "5m_or_15m_close_below_trigger",
-      "passed": false,
-      "timeframe": "5m|15m",
-      "deciding_tf": "5m",
-      "bar_close": 0.03311,
-      "reference_edge": 0.03229170165129768,
-      "closed_only": true
-     }
-    ],
-    "entry_zone_position": 31.818181818181856,
-    "stop_distance_pct": 2.500000000000006,
-    "reward_pct": 94.07620952826639,
-    "rr": 2.7735849056603703
-   },
-   "confidence": "B",
-   "risk_level": "LOW",
-   "market_regime": "trend_up",
-   "price_context": {
-    "last": 0.03311,
-    "change_1h": -3.525641025641033,
-    "change_4h": -3.525641025641033,
-    "change_24h": -12.288,
-    "atr_1h": 0.008106726161848802,
-    "atr_4h": 0.010207167891261705,
-    "vwap_15m": 0.04729543941401953
-   },
-   "derivatives_context": {
-    "oi_value": 12888208.31683,
-    "oi_change_1h": -14.069822510743155,
-    "oi_change_4h": -31.06537610964417,
-    "funding_rate": -0.00023026,
-    "lsr_oldest": 1.0663,
-    "lsr_newest": 1.2549,
-    "taker_buy_ratio_15m": 0.45818954298017833
-   },
-   "data_freshness": {
-    "snapshot_age_ms": 5,
-    "price_age_ms": 36924,
-    "kline_1m_age_ms": 24949,
-    "snapshot_fetch_ms": 39796,
-    "stale_threshold_ms": 54796
-   },
-   "execution_readiness": {
-    "tier": "WATCH",
-    "reason": "confirmation_missing_5m_or_15m_close_below_trigger",
-    "ready_score": 70.35517645271358,
-    "window_health": 85,
-    "entry_zone_position": 31.818181818181856,
-    "price_deviation_pct": 0,
-    "data_quality": "complete",
-    "blocked_gate": "confirmation_missing",
-    "next_confirmations": [
-     "5m_or_15m_close_below_trigger"
-    ]
-   },
-   "execution_context": {
-    "data_quality": "complete_for_execution",
-    "timeframes": {
-     "15m": {
-      "timeframe": "15m",
-      "candle_count": 120,
-      "last_close": 0.03311,
-      "recent_high3": 0.04338,
-      "recent_low3": 0.03219,
-      "has_ema20": true,
-      "close_vs_ema20_pct": -23.158875952404827,
-      "has_atr": true,
-      "atr_pct": 15.691770072865708,
-      "min_stop_0_8atr_pct": 12.553416058292566,
-      "has_vwap20": true,
-      "vwap20": 0.044857358436023564,
-      "close_vs_vwap20_pct": -26.188252820945472,
-      "no_new_high": true,
-      "no_new_low": true,
-      "volume_vs_avg5": 0.7702025169184488
-     },
-     "5m": {
-      "timeframe": "5m",
-      "candle_count": 50,
-      "last_close": 0.03311,
-      "recent_high3": 0.0365,
-      "recent_low3": 0.03219,
-      "has_ema20": true,
-      "close_vs_ema20_pct": -17.591658839510185,
-      "has_atr": true,
-      "atr_pct": 8.65032595204515,
-      "min_stop_0_8atr_pct": 6.920260761636121,
-      "has_vwap20": true,
-      "vwap20": 0.03837812718237001,
-      "close_vs_vwap20_pct": -13.726900109888799,
-      "no_new_high": true,
-      "no_new_low": true,
-      "volume_vs_avg5": 0.48618262332827034
-     }
-    }
-   },
-   "quote_volume_24h": 405297342.80566,
-   "tp0_price": 0.02979524224462172,
-   "tp0_rr": 0.8000000000000003,
-   "tp0_time_window": "5m-30m",
-   "tp0_method": "nearest_0.8R_vwap_bb_atr",
-   "tp1_price": 0.021417509813628124,
-   "tp1_rr": 2.5719602560821015,
-   "tp1_time_window": "1h-4h",
-   "tp1_method": "median_1.5R_atr_structure",
-   "tp2_price": 0.0019613670251910006,
-   "tp2_rr": 6.687096665813464,
-   "tp2_time_window": "4h-24h",
-   "tp2_method": "3xATR1h_regime_mult",
-   "take_profit_plan": {
-    "tp0_price": 0.02979524224462172,
-    "tp0_distance_pct": 11.26452431999759,
-    "tp0_reduce_pct_min": 30,
-    "tp0_reduce_pct_max": 50,
-    "move_stop_to_breakeven": true,
-    "trailing_stop_mode": "after_tp0_optional",
     "trailing_basis": [
      "5m_ema20",
      "15m_vwap",
@@ -1242,6 +1038,213 @@
    }
   },
   {
+   "signal_id": "0|ESPORTSUSDT|SHORT|alt_ladder_breakdown_short",
+   "symbol": "ESPORTSUSDT",
+   "direction": "SHORT",
+   "setup_type": "alt_ladder_breakdown_short",
+   "status": "candidate",
+   "setup_score": 42,
+   "risk_score": 35,
+   "liquidity_score": 100,
+   "timing_score": 78,
+   "regime_fit_score": 33.5,
+   "ai_priority": 57.824999999999996,
+   "reason_codes": [
+    "alt_ladder_breakdown_short",
+    "alt_ladder_downshift_mid",
+    "alt_ladder_taker_sell",
+    "alt_ladder_long_flush",
+    "shape_distribution_short",
+    "entry_open_now"
+   ],
+   "risk_tags": [
+    "regime_against_direction",
+    "extension_ema_stretch",
+    "execution_stop_tightened"
+   ],
+   "entry_mode": "fast_confirm",
+   "market_shape": "shape_distribution_short",
+   "entry_signal": "entry_open_now",
+   "execution_quality": "ready",
+   "entry_zone": {
+    "lower": 0.03229170165129768,
+    "upper": 0.03486349646150497
+   },
+   "invalidation": {
+    "price": 0.03393775,
+    "reason": "execution_near_structure_stop_above_entry"
+   },
+   "targets": [
+    {
+     "price": 0.03062675,
+     "reason": "alt_ladder_downshift_target"
+    },
+    {
+     "price": 0.021417509813628124,
+     "reason": "tp1_median_1.5R_atr_structure"
+    },
+    {
+     "price": 0.0019613670251910006,
+     "reason": "tp2_3xATR1h_regime_mult"
+    }
+   ],
+   "required_confirmations": [
+    "live_price_in_entry_zone",
+    "taker_buy_15m_lt_0_48",
+    "5m_or_15m_close_below_trigger",
+    "taker_flow_not_flipping_against_direction"
+   ],
+   "confirmation_summary": {
+    "passed_hard": true,
+    "passed_review": false,
+    "missing_review": [
+     {
+      "code": "5m_or_15m_close_below_trigger",
+      "passed": false,
+      "actual": 0.03311,
+      "threshold": 0.03229170165129768,
+      "severity": "review_wait",
+      "reason": "short trigger has not cleared entry-zone lower bound on closed 5m/15m bar",
+      "evidence": {
+       "code": "5m_or_15m_close_below_trigger",
+       "passed": false,
+       "timeframe": "5m|15m",
+       "deciding_tf": "5m",
+       "bar_close": 0.03311,
+       "reference_edge": 0.03229170165129768,
+       "closed_only": true
+      }
+     }
+    ],
+    "bar_evidence": [
+     {
+      "code": "5m_or_15m_close_below_trigger",
+      "passed": false,
+      "timeframe": "5m|15m",
+      "deciding_tf": "5m",
+      "bar_close": 0.03311,
+      "reference_edge": 0.03229170165129768,
+      "closed_only": true
+     }
+    ],
+    "entry_zone_position": 31.818181818181856,
+    "stop_distance_pct": 2.500000000000006,
+    "reward_pct": 94.07620952826639,
+    "rr": 2.7735849056603703
+   },
+   "confidence": "B",
+   "risk_level": "MEDIUM",
+   "market_regime": "trend_up",
+   "price_context": {
+    "last": 0.03311,
+    "change_1h": -3.525641025641033,
+    "change_4h": -3.525641025641033,
+    "change_24h": -12.288,
+    "atr_1h": 0.008106726161848802,
+    "atr_4h": 0.010207167891261705,
+    "vwap_15m": 0.04729543941401953
+   },
+   "derivatives_context": {
+    "oi_value": 12888208.31683,
+    "oi_change_1h": -14.069822510743155,
+    "oi_change_4h": -31.06537610964417,
+    "funding_rate": -0.00023026,
+    "lsr_oldest": 1.0663,
+    "lsr_newest": 1.2549,
+    "taker_buy_ratio_15m": 0.45818954298017833
+   },
+   "data_freshness": {
+    "snapshot_age_ms": 5,
+    "price_age_ms": 36924,
+    "kline_1m_age_ms": 24949,
+    "snapshot_fetch_ms": 39796,
+    "stale_threshold_ms": 54796
+   },
+   "execution_readiness": {
+    "tier": "WATCH",
+    "reason": "confirmation_missing_5m_or_15m_close_below_trigger",
+    "ready_score": 70.35517645271358,
+    "window_health": 85,
+    "entry_zone_position": 31.818181818181856,
+    "price_deviation_pct": 0,
+    "data_quality": "complete",
+    "blocked_gate": "confirmation_missing",
+    "next_confirmations": [
+     "5m_or_15m_close_below_trigger"
+    ]
+   },
+   "execution_context": {
+    "data_quality": "complete_for_execution",
+    "timeframes": {
+     "15m": {
+      "timeframe": "15m",
+      "candle_count": 120,
+      "last_close": 0.03311,
+      "recent_high3": 0.04338,
+      "recent_low3": 0.03219,
+      "has_ema20": true,
+      "close_vs_ema20_pct": -23.158875952404827,
+      "has_atr": true,
+      "atr_pct": 15.691770072865708,
+      "min_stop_0_8atr_pct": 12.553416058292566,
+      "has_vwap20": true,
+      "vwap20": 0.044857358436023564,
+      "close_vs_vwap20_pct": -26.188252820945472,
+      "no_new_high": true,
+      "no_new_low": true,
+      "volume_vs_avg5": 0.7702025169184488
+     },
+     "5m": {
+      "timeframe": "5m",
+      "candle_count": 50,
+      "last_close": 0.03311,
+      "recent_high3": 0.0365,
+      "recent_low3": 0.03219,
+      "has_ema20": true,
+      "close_vs_ema20_pct": -17.591658839510185,
+      "has_atr": true,
+      "atr_pct": 8.65032595204515,
+      "min_stop_0_8atr_pct": 6.920260761636121,
+      "has_vwap20": true,
+      "vwap20": 0.03837812718237001,
+      "close_vs_vwap20_pct": -13.726900109888799,
+      "no_new_high": true,
+      "no_new_low": true,
+      "volume_vs_avg5": 0.48618262332827034
+     }
+    }
+   },
+   "quote_volume_24h": 405297342.80566,
+   "tp0_price": 0.02979524224462172,
+   "tp0_rr": 0.8000000000000003,
+   "tp0_time_window": "5m-30m",
+   "tp0_method": "nearest_0.8R_vwap_bb_atr",
+   "tp1_price": 0.021417509813628124,
+   "tp1_rr": 2.5719602560821015,
+   "tp1_time_window": "1h-4h",
+   "tp1_method": "median_1.5R_atr_structure",
+   "tp2_price": 0.0019613670251910006,
+   "tp2_rr": 6.687096665813464,
+   "tp2_time_window": "4h-24h",
+   "tp2_method": "3xATR1h_regime_mult",
+   "take_profit_plan": {
+    "tp0_price": 0.02979524224462172,
+    "tp0_distance_pct": 11.26452431999759,
+    "tp0_reduce_pct_min": 30,
+    "tp0_reduce_pct_max": 50,
+    "move_stop_to_breakeven": true,
+    "trailing_stop_mode": "after_tp0_optional",
+    "trailing_basis": [
+     "5m_ema20",
+     "15m_vwap",
+     "0.8-1.2atr15m"
+    ],
+    "trailing_distance_pct_min": 0.8,
+    "trailing_distance_pct_max": 1.2,
+    "stats_bucket": "tp0_tp1_no_sl"
+   }
+  },
+  {
    "signal_id": "0|VANRYUSDT|SHORT|range_expansion_event",
    "symbol": "VANRYUSDT",
    "direction": "SHORT",
@@ -1441,11 +1444,11 @@
    "setup_type": "alt_ladder_breakdown_short",
    "status": "candidate",
    "setup_score": 42,
-   "risk_score": 15,
+   "risk_score": 25,
    "liquidity_score": 90,
    "timing_score": 66,
    "regime_fit_score": 33.5,
-   "ai_priority": 55.824999999999996,
+   "ai_priority": 54.824999999999996,
    "reason_codes": [
     "alt_ladder_breakdown_short",
     "alt_ladder_downshift_mid",
@@ -1455,7 +1458,8 @@
     "entry_open_now"
    ],
    "risk_tags": [
-    "regime_against_direction"
+    "regime_against_direction",
+    "extension_ema_stretch"
    ],
    "entry_mode": "fast_confirm",
    "market_shape": "shape_distribution_short",
@@ -4264,11 +4268,11 @@
    "setup_type": "whale_flow_reversal",
    "status": "candidate",
    "setup_score": 55.2,
-   "risk_score": 8,
+   "risk_score": 38,
    "liquidity_score": 85,
    "timing_score": 77.21428284429766,
    "regime_fit_score": 53.6,
-   "ai_priority": 63.123570711074414,
+   "ai_priority": 60.123570711074414,
    "reason_codes": [
     "whale_flow_detected",
     "stealth_accumulation_breakout",
@@ -4277,7 +4281,9 @@
     "entry_open_now"
    ],
    "risk_tags": [
-    "crowding_elevated"
+    "crowding_elevated",
+    "extension_move_24h",
+    "extension_ema_stretch"
    ],
    "entry_mode": "wait_confirm",
    "entry_signal": "entry_open_now",
@@ -4347,7 +4353,7 @@
     "rr": 2.782026205362977
    },
    "confidence": "C",
-   "risk_level": "LOW",
+   "risk_level": "MEDIUM",
    "market_regime": "trend_up",
    "price_context": {
     "last": 1.1726,
@@ -4377,7 +4383,7 @@
    "execution_readiness": {
     "tier": "WATCH",
     "reason": "confirmation_missing_taker_flow_confirms_long",
-    "ready_score": 71.13980478500036,
+    "ready_score": 70.08980478500037,
     "window_health": 90,
     "entry_zone_position": 62.50000000000018,
     "price_deviation_pct": 0,
@@ -6366,11 +6372,11 @@
    "setup_type": "mms_trend_ride_long",
    "status": "candidate",
    "setup_score": 92.39999999999999,
-   "risk_score": 15,
+   "risk_score": 45,
    "liquidity_score": 100,
    "timing_score": 53,
    "regime_fit_score": 80.39999999999999,
-   "ai_priority": 74.77,
+   "ai_priority": 71.77,
    "reason_codes": [
     "mms_trend_ride",
     "mms_ema_fan_bullish",
@@ -6383,7 +6389,9 @@
    ],
    "risk_tags": [
     "mms_weak_continuation_review_only",
-    "high_volatility"
+    "high_volatility",
+    "extension_move_24h",
+    "extension_ema_stretch"
    ],
    "entry_mode": "momentum_with_trailing_stop",
    "market_shape": "shape_clean_momentum",
@@ -6446,7 +6454,7 @@
     "rr": 1.8791357341043728
    },
    "confidence": "A",
-   "risk_level": "LOW",
+   "risk_level": "MEDIUM",
    "market_regime": "trend_up",
    "price_context": {
     "last": 0.908,
@@ -6476,7 +6484,7 @@
    "execution_readiness": {
     "tier": "WATCH",
     "reason": "confirmation_missing_live_price_in_entry_zone",
-    "ready_score": 73.54449812206357,
+    "ready_score": 70.04449812206357,
     "window_health": 80,
     "entry_zone_position": 100,
     "price_deviation_pct": 0.896993764216899,
@@ -7224,11 +7232,11 @@
    "setup_type": "alt_ladder_breakdown_short",
    "status": "candidate",
    "setup_score": 42,
-   "risk_score": 15,
+   "risk_score": 35,
    "liquidity_score": 100,
    "timing_score": 78,
    "regime_fit_score": 33.5,
-   "ai_priority": 59.824999999999996,
+   "ai_priority": 57.824999999999996,
    "reason_codes": [
     "alt_ladder_breakdown_short",
     "alt_ladder_downshift_mid",
@@ -7239,6 +7247,7 @@
    ],
    "risk_tags": [
     "regime_against_direction",
+    "extension_ema_stretch",
     "execution_stop_tightened"
    ],
    "entry_mode": "fast_confirm",
@@ -7312,7 +7321,7 @@
     "rr": 2.7735849056603703
    },
    "confidence": "B",
-   "risk_level": "LOW",
+   "risk_level": "MEDIUM",
    "market_regime": "trend_up",
    "price_context": {
     "last": 0.03311,
@@ -9743,11 +9752,11 @@
    "setup_type": "mms_trend_ride_long",
    "status": "candidate",
    "setup_score": 92.39999999999999,
-   "risk_score": 15,
+   "risk_score": 45,
    "liquidity_score": 90,
    "timing_score": 53,
    "regime_fit_score": 80.39999999999999,
-   "ai_priority": 73.77,
+   "ai_priority": 70.77,
    "reason_codes": [
     "mms_trend_ride",
     "mms_ema_fan_bullish",
@@ -9759,7 +9768,9 @@
     "entry_trigger_near"
    ],
    "risk_tags": [
-    "high_volatility"
+    "high_volatility",
+    "extension_move_24h",
+    "extension_ema_stretch"
    ],
    "entry_mode": "momentum_with_trailing_stop",
    "market_shape": "shape_clean_momentum",
@@ -9822,7 +9833,7 @@
     "rr": 3.233411964085971
    },
    "confidence": "A",
-   "risk_level": "LOW",
+   "risk_level": "MEDIUM",
    "market_regime": "trend_up",
    "price_context": {
     "last": 0.1435,
@@ -9852,7 +9863,7 @@
    "execution_readiness": {
     "tier": "WATCH",
     "reason": "confirmation_missing_live_price_in_entry_zone",
-    "ready_score": 75.418120230484,
+    "ready_score": 71.918120230484,
     "window_health": 80,
     "entry_zone_position": 100,
     "price_deviation_pct": 0.06771488475616921,
@@ -15047,11 +15058,11 @@
    "setup_type": "alt_ladder_breakdown_short",
    "status": "candidate",
    "setup_score": 42,
-   "risk_score": 15,
+   "risk_score": 25,
    "liquidity_score": 90,
    "timing_score": 66,
    "regime_fit_score": 33.5,
-   "ai_priority": 55.824999999999996,
+   "ai_priority": 54.824999999999996,
    "reason_codes": [
     "alt_ladder_breakdown_short",
     "alt_ladder_downshift_mid",
@@ -15061,7 +15072,8 @@
     "entry_open_now"
    ],
    "risk_tags": [
-    "regime_against_direction"
+    "regime_against_direction",
+    "extension_ema_stretch"
    ],
    "entry_mode": "fast_confirm",
    "market_shape": "shape_distribution_short",

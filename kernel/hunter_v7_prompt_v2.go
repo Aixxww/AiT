@@ -133,6 +133,17 @@ type hunterV7V2Signal struct {
 	FirstExitR         float64  `json:"first_exit_r,omitempty"`
 	FirstExitRule      string   `json:"first_exit_rule,omitempty"`
 	FirstExitWindowMin *float64 `json:"first_exit_window_min,omitempty"`
+	// SwingHigh / SwingLow / TPLevelCap (U27): recent swing extremes and
+	// the failed-swing take-profit level cap for extension-tagged
+	// candidates (see hunter_v7_extension_u27.go).
+	SwingHigh  *float64 `json:"swing_high,omitempty"`
+	SwingLow   *float64 `json:"swing_low,omitempty"`
+	TPLevelCap *float64 `json:"tp_level_cap,omitempty"`
+	// CellN / CellWinRatePct / CellAvgFeeNetR (U28): the candidate cell's
+	// recorded fee-net track record (base rate). Absent = cell unproven.
+	CellN          int      `json:"cell_n,omitempty"`
+	CellWinRatePct *float64 `json:"cell_win_rate_pct,omitempty"`
+	CellAvgFeeNetR *float64 `json:"cell_avg_fee_net_r,omitempty"`
 
 	NearestTargetPrice   float64  `json:"nearest_target_price,omitempty"`
 	NearestTargetRRRatio *float64 `json:"nearest_target_rr_ratio,omitempty"`
@@ -358,6 +369,20 @@ func (e *StrategyEngine) buildHunterV7V2Payload(item hunterV7PromptCandidate, pr
 		if fe.WindowMin > 0 {
 			s.FirstExitWindowMin = hunterV7V2Ptr(fe.WindowMin)
 		}
+	}
+	if coin.V7SwingHigh > 0 {
+		s.SwingHigh = hunterV7V2Ptr(coin.V7SwingHigh)
+	}
+	if coin.V7SwingLow > 0 {
+		s.SwingLow = hunterV7V2Ptr(coin.V7SwingLow)
+	}
+	if coin.V7TPLevelCap > 0 {
+		s.TPLevelCap = hunterV7V2Ptr(coin.V7TPLevelCap)
+	}
+	if coin.V7CellStats != nil {
+		s.CellN = coin.V7CellStats.N
+		s.CellWinRatePct = hunterV7V2Ptr(coin.V7CellStats.WinRatePct)
+		s.CellAvgFeeNetR = hunterV7V2Ptr(coin.V7CellStats.AvgFeeNetR)
 	}
 	nearest, nearestReward := 0.0, math.Inf(1)
 	for _, t := range coin.V7Targets {

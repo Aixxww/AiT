@@ -157,7 +157,22 @@ type CandidateCoin struct {
 	// for records and the assembled vs final comparison, never by gates.
 	V7AssembledTier   string  `json:"-"`
 	V7AssembledReason string  `json:"-"`
-	V7Stack           string  `json:"-"` // "" native, local.V7StackT2 for Task-2 signals
+	// V7SwingHigh / V7SwingLow (U27) are the recent swing extremes across
+	// the candidate's confirmation timeframe summaries (max RecentHigh3 /
+	// min RecentLow3), computed at prompt build when the timeframe facts
+	// exist. V7TPLevelCap, when > 0, is the failed-swing level an approved
+	// open's take_profit may not exceed (long: swing high; short: swing
+	// low) for extension-tagged candidates whose live price has not
+	// reclaimed the level. Hydrated onto the decision and enforced by the
+	// executor next to the TP distance cap.
+	V7SwingHigh  float64 `json:"-"`
+	V7SwingLow   float64 `json:"-"`
+	V7TPLevelCap float64 `json:"-"`
+	// V7CellStats (U28) is the candidate cell's recorded fee-net track
+	// record, stamped at prompt build from the injected provider and
+	// rendered into the payload as base-rate context. Prompt-only.
+	V7CellStats *HunterV7CellStats `json:"-"`
+	V7Stack      string  `json:"-"` // "" native, local.V7StackT2 for Task-2 signals
 	// V7GenericFallback (U18b) marks candidates emitted by the router's
 	// generic directional-mover fallback classifier. It drives the
 	// REVIEWABLE tier clamp and the U15 prompt-sort demotion.
@@ -385,6 +400,10 @@ type Decision struct {
 	HunterV7ConditionalEntry  bool    `json:"-"`
 	HunterV7ConditionalSource string  `json:"-"`
 	HunterV7InvalidationPrice float64 `json:"-"`
+	// HunterV7TPLevelCap (U27) is the selected candidate's failed-swing TP
+	// level cap (0 = none), hydrated like HunterV7MaxTPPct and enforced by
+	// the executor's TP repair.
+	HunterV7TPLevelCap float64 `json:"-"`
 	// HunterV7HTFGate (#122) is the selected candidate's HTF gate family
 	// (store.V7HTFFamily*) when it trades against its 1h/4h direction, else
 	// "". Same hydration and json "-" contract as HunterV7MinRR.
@@ -526,6 +545,7 @@ type StrategyEngine struct {
 	snapshotEngine   *SnapshotEngine             // nil = use legacy coin sources
 	v7SignalRecorder     local.V7SignalRecorder      // optional callback for funnel attribution
 	v7RRVerdictRecorder  HunterV7RRVerdictRecorder   // optional callback for infeasible-RR verdict diagnostics
+	v7CellStatsProvider  HunterV7CellStatsProvider   // optional U28 cell base-rate provider for the LLM payload
 	v7RegimeVetoRecorder HunterV7RegimeVetoRecorder  // optional callback for U13 counter-trend market-open veto diagnostics
 	v7ExpectedR      hunterV7ERState             // U7 shadow E[R] calibration (nil = none)
 	v7CycleCounter   int                         // incremented each scoring call for recorder
@@ -873,6 +893,10 @@ func AssembleHunterV7CandidateCoins(signals []local.V7SignalOutput, direction st
 		// U11 / P1-1 (F5): native ladder rebound pullback conditional rows stamp
 		// strictly at assembly when v7_conditional_entry.enabled is true.
 		hunterV7StampLadderReboundConditionalAtAssembly(&cc, geometry)
+		// U27: extension late-stage stamp — an EXECUTABLE native candidate
+		// carrying directional-extension risk tags with timing < 70 is
+		// routed to a fresh-leg conditional entry instead of a market open.
+		hunterV7StampExtensionConditionalAtAssembly(&cc, geometry)
 		// U13: surface counter-trend market-open veto verdict at assembly for
 		// open-reviewable non-stamped candidates (tier stays unchanged so the
 		// LLM still sees the candidate and may choose a conditional expression).

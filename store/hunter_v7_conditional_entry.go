@@ -76,6 +76,17 @@ const (
 	V7BlockedReasonLLMTriggerInvalid             = "llm_trigger_invalid"
 	V7BlockedReasonLLMTriggerConditionalFailed   = "llm_trigger_conditional_failed"
 	LifecycleEntrySourceLLMTriggerConditional    = "llm_trigger_conditional"
+
+	// U27: extension late-stage conditional entries. A native candidate that
+	// is EXECUTABLE but carries directional-extension risk tags with a
+	// sub-70 timing score is stamped at assembly; an approved open registers
+	// as a pending entry that fills only on a closed bar beyond the entry
+	// zone's continuation edge (a fresh leg), never as a mid-zone market
+	// chase.
+	LifecycleEntrySourceExtensionLateStage = "extension_late_stage"
+	// V7ConditionalModeExtensionFreshLeg identifies a pending conditional
+	// entry stamped by the U27 extension rule.
+	V7ConditionalModeExtensionFreshLeg = "extension_fresh_leg_cross"
 )
 
 // EffectiveV7ConditionalEntry returns the config with defaults filled in

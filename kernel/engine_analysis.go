@@ -271,6 +271,7 @@ func hydrateHunterV7DecisionExecutionPlans(decisions []Decision, candidates []Ca
 		decision.HunterV7MaxDriftPct = candidate.V7RequiredMaxDrift
 		decision.HunterV7DriftReference = candidate.V7DriftReference
 		decision.HunterV7TriggerPrice = candidate.V7TriggerPrice
+		decision.HunterV7TPLevelCap = candidate.V7TPLevelCap
 		decision.HunterV7ConditionalEntry = candidate.V7ConditionalEntry
 		decision.HunterV7ConditionalSource = candidate.V7ConditionalSource
 		decision.HunterV7InvalidationPrice = candidate.V7Invalidation.Price
@@ -289,6 +290,7 @@ func resetHunterV7ExecutionPlan(decision *Decision) {
 	decision.HunterV7MinStopPct = 0
 	decision.HunterV7MaxTPPct = 0
 	decision.HunterV7MaxDriftPct, decision.HunterV7DriftReference, decision.HunterV7TriggerPrice = 0, "", 0
+	decision.HunterV7TPLevelCap = 0
 	decision.HunterV7ConditionalEntry, decision.HunterV7ConditionalSource, decision.HunterV7InvalidationPrice, decision.HunterV7IntentKey = false, "", 0, ""
 	decision.HunterV7HTFGate = ""
 	decision.HunterV7RiskSizingMultiplier = 0
