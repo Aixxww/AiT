@@ -7,8 +7,9 @@ package local
 // module_no_match was the decisive outcome for 31,551 candidate evaluations
 // with no record of WHICH module rejected the symbol or on which condition.
 // The router now records one V7ModuleOutcome per module it actually
-// evaluates for a symbol (regime-weight-gated and breaker-skipped modules
-// are not evaluated and are not recorded), and the outcomes ride on the
+// evaluates for a symbol (regime-weight-gated modules are not evaluated
+// and are not recorded; breaker-skipped modules are recorded with
+// Stage=skipped since U24), and the outcomes ride on the
 // module_no_match synthetic signal into the persisted record's RawJSON.
 //
 // Single source of truth: the verdict and the reason come from ONE
@@ -33,7 +34,14 @@ const (
 	V7ModuleStageMatch   = "match"   // rejected by a Match() hard condition
 	V7ModuleStageScore   = "score"   // Match passed; Score() returned nil (floor or Score-internal gate)
 	V7ModuleStageMatched = "matched" // module produced a signal for the symbol
+	V7ModuleStageSkipped = "skipped" // not evaluated this cycle (see Code)
 )
+
+// v7CodeModuleBreakerSkip marks a module the regime-aware circuit breaker
+// sat out for the whole cycle (U24, from the U20 audit): without this entry
+// a breaker skip was indistinguishable in module_outcomes from a
+// regime-weight-gate skip, which remains unrecorded by design.
+const v7CodeModuleBreakerSkip = "module_breaker_skip"
 
 // v7CodeScoreBelowFloor is the shared reason code for the A-34 module
 // score floors: a module matched, scored, and its SetupScore landed below

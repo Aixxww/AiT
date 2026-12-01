@@ -102,6 +102,44 @@ func TestModuleAttribution163_NoMatchRecordCarriesOutcomes(t *testing.T) {
 	t.Logf("module_outcomes compact JSON for fixture record: %d bytes over %d modules", len(raw), len(sig.ModuleOutcomes))
 }
 
+// U24: a module the regime-aware breaker sits out must be recorded as
+// {stage: skipped, code: module_breaker_skip} on the module_no_match
+// record, so breaker skips are distinguishable from weight-gate skips
+// (which stay unrecorded). Skip behavior itself is unchanged.
+func TestModuleAttributionU24_BreakerSkipRecorded(t *testing.T) {
+	m := NewV7SignalStateManager()
+	setup := V7SetupFundingReversal
+	for i := 0; i < v7BreakerDryRounds; i++ {
+		m.RecordModuleConversions(V7RegimeTrendUp, []V7SignalOutput{breakerDrySignal(setup)})
+	}
+	if !m.ShouldSkipModule(V7RegimeTrendUp, setup) {
+		t.Fatal("precondition: breaker must be tripped for funding_reversal in trend_up")
+	}
+	// ShouldSkipModule consumed one skip above; the breaker still has
+	// skips left in this cooldown, and RouteDetailed consults it again.
+	cfg := DefaultV7Config()
+	cfg.WatchStateManager = m
+	result := NewV7Router().RouteDetailed([]V7SymbolContext{attributionFixture163()}, V7RegimeTrendUp, cfg)
+
+	sig := findNoMatch163(t, result, "FIXTUREUSDT")
+	var found *V7ModuleOutcome
+	for i := range sig.ModuleOutcomes {
+		if sig.ModuleOutcomes[i].Module == string(setup) {
+			found = &sig.ModuleOutcomes[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("no outcome recorded for breaker-skipped module %s: %+v", setup, sig.ModuleOutcomes)
+	}
+	if found.Stage != V7ModuleStageSkipped || found.Code != v7CodeModuleBreakerSkip {
+		t.Fatalf("breaker-skipped outcome = {%s %s}, want {%s %s}", found.Stage, found.Code, V7ModuleStageSkipped, v7CodeModuleBreakerSkip)
+	}
+	// Every module is still accounted for exactly once: 21 evaluated + 1 skipped.
+	if len(sig.ModuleOutcomes) != 22 {
+		t.Fatalf("outcomes = %d, want 22 (21 evaluated + 1 breaker-skipped)", len(sig.ModuleOutcomes))
+	}
+}
+
 func TestModuleAttribution163_OnlyEvaluatedModulesRecorded(t *testing.T) {
 	cfg := DefaultV7Config()
 	// Under panic_dump, leader_momentum_long has regime weight 0.1 < 0.2:

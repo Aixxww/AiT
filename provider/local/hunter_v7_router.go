@@ -215,8 +215,9 @@ func (r *V7Router) RouteDetailed(universe []V7SymbolContext, regime V7MarketRegi
 	}
 
 	// #163: per-module evaluation outcomes per symbol, attached to the
-	// module_no_match synthetic signals below. Only modules actually
-	// evaluated (past the weight gate and the breaker skip) are recorded.
+	// module_no_match synthetic signals below. Modules past the weight
+	// gate are recorded as evaluated; breaker-skipped modules are
+	// recorded as skipped (U24); weight-gated modules are not recorded.
 	moduleOutcomes := make(map[string][]V7ModuleOutcome)
 
 	for i := range universe {
@@ -228,6 +229,10 @@ func (r *V7Router) RouteDetailed(universe []V7SymbolContext, regime V7MarketRegi
 				continue
 			}
 			if skippedModules[mod.SetupType()] {
+				// U24: record the breaker skip so a module_no_match record
+				// can tell "breaker sat this module out" apart from the
+				// regime-weight gate above (still unrecorded by design).
+				moduleOutcomes[ctx.Symbol] = append(moduleOutcomes[ctx.Symbol], V7ModuleOutcome{Module: string(mod.SetupType()), Stage: V7ModuleStageSkipped, Code: v7CodeModuleBreakerSkip})
 				continue
 			}
 
