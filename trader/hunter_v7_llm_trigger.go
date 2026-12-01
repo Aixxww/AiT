@@ -258,17 +258,25 @@ func validateHunterV7LLMTrigger(ctx *kernel.Context, candidate *kernel.Candidate
 	//     LONG: [rawUpper, effUpper]), never interior zone prices.
 	//   - Situation (b) (both pullback and close-through entry-zone triggers)
 	//     must lie inside the original entry zone [rawLower, rawUpper].
+	//   - U31: a trigger price that misses its band by at most 0.1% is
+	//     clamped to the nearest band edge instead of voiding the order —
+	//     the LLM derives the price from rounded figures and a hairline
+	//     miss (observed live: 0.006% below the long band) carries no
+	//     strategy information. Larger misses still reject.
 	if situation == llmTriggerSituationClosedBar {
 		if side == "short" {
+			triggerPrice = clampTriggerPriceToBand(triggerPrice, effLower, rawLower)
 			if triggerPrice < effLower || triggerPrice > rawLower {
 				return resolvedLLMTrigger{}, fmt.Errorf("trigger_price %.8f is outside short closed-bar directional trigger band [%.8f, %.8f]", triggerPrice, effLower, rawLower)
 			}
 		} else {
+			triggerPrice = clampTriggerPriceToBand(triggerPrice, rawUpper, effUpper)
 			if triggerPrice < rawUpper || triggerPrice > effUpper {
 				return resolvedLLMTrigger{}, fmt.Errorf("trigger_price %.8f is outside long closed-bar directional trigger band [%.8f, %.8f]", triggerPrice, rawUpper, effUpper)
 			}
 		}
 	} else {
+		triggerPrice = clampTriggerPriceToBand(triggerPrice, rawLower, rawUpper)
 		if triggerPrice < rawLower || triggerPrice > rawUpper {
 			return resolvedLLMTrigger{}, fmt.Errorf("trigger_price %.8f is outside original entry zone [%.8f, %.8f]", triggerPrice, rawLower, rawUpper)
 		}
@@ -659,4 +667,18 @@ func (at *AutoTrader) handleHunterV7LLMTriggerDecision(ctx *kernel.Context, d *k
 			d.Symbol, d.Action, store.V7BlockedReasonLLMTriggerConditional, res.code, res.triggerPrice, res.invalidation, res.triggerMode))
 	}
 	return true
+}
+
+// clampTriggerPriceToBand pulls a trigger price onto the nearest band edge
+// when it misses the band by at most 0.1% (U31 near-miss tolerance); prices
+// inside the band or further outside are returned unchanged.
+func clampTriggerPriceToBand(tp, lo, hi float64) float64 {
+	const tol = 0.001
+	if tp < lo && tp >= lo*(1-tol) {
+		return lo
+	}
+	if tp > hi && tp <= hi*(1+tol) {
+		return hi
+	}
+	return tp
 }
