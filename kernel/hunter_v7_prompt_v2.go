@@ -123,10 +123,16 @@ type hunterV7V2Signal struct {
 	ZonePositionPct              *float64                 `json:"zone_position_pct,omitempty"`
 	PriceOutsideEntryZone        bool                     `json:"price_outside_entry_zone,omitempty"`
 	LivePriceTiming              *HunterV7LivePriceTiming `json:"live_price_timing,omitempty"`
-	ReboundState                 string   `json:"rebound_state,omitempty"`
-	TriggerPrice                 float64  `json:"trigger_price,omitempty"`
-	InvalidationPrice       float64  `json:"invalidation_price"`
-	InvalidationDistancePct *float64 `json:"invalidation_distance_pct,omitempty"`
+	ReboundState                 string                   `json:"rebound_state,omitempty"`
+	TriggerPrice                 float64                  `json:"trigger_price,omitempty"`
+	InvalidationPrice            float64                  `json:"invalidation_price"`
+	InvalidationDistancePct      *float64                 `json:"invalidation_distance_pct,omitempty"`
+	// FirstExit* (U25): which backend exit binds first, in R of the
+	// planned stop, from the strategy's effective protector config
+	// (see hunter_v7_first_exit.go).
+	FirstExitR         float64  `json:"first_exit_r,omitempty"`
+	FirstExitRule      string   `json:"first_exit_rule,omitempty"`
+	FirstExitWindowMin *float64 `json:"first_exit_window_min,omitempty"`
 
 	NearestTargetPrice   float64  `json:"nearest_target_price,omitempty"`
 	NearestTargetRRRatio *float64 `json:"nearest_target_rr_ratio,omitempty"`
@@ -167,8 +173,8 @@ type hunterV7V2MenuBasis struct {
 // hunterV7V2Execution: the backend envelope (code admission state and the
 // limits the backend validates).
 type hunterV7V2Execution struct {
-	Tier                      string           `json:"tier"`
-	TierReason                string           `json:"tier_reason"`
+	Tier                      string                        `json:"tier"`
+	TierReason                string                        `json:"tier_reason"`
 	EntryPermission           string                        `json:"entry_permission"`
 	MarketOpenVetoReason      string                        `json:"market_open_veto_reason,omitempty"`
 	MarketOpenVetoStage       string                        `json:"market_open_veto_stage,omitempty"`
@@ -176,11 +182,11 @@ type hunterV7V2Execution struct {
 	ExecutionGuardBlocks      []HunterV7ExecutionGuardBlock `json:"execution_guard_blocks,omitempty"`
 	ExecutionGuardSummary     string                        `json:"execution_guard_summary,omitempty"`
 	ConditionalEntryMode      string                        `json:"conditional_entry_mode,omitempty"`
-	ConditionalSource         string           `json:"conditional_source,omitempty"`
-	ConditionalTriggerConfirm string           `json:"conditional_trigger_confirm,omitempty"`
-	LLMRole                   string           `json:"llm_role"`
-	DoctrineVersion           string           `json:"doctrine_version"`
-	Limits                    hunterV7V2Limits `json:"limits"`
+	ConditionalSource         string                        `json:"conditional_source,omitempty"`
+	ConditionalTriggerConfirm string                        `json:"conditional_trigger_confirm,omitempty"`
+	LLMRole                   string                        `json:"llm_role"`
+	DoctrineVersion           string                        `json:"doctrine_version"`
+	Limits                    hunterV7V2Limits              `json:"limits"`
 }
 
 type hunterV7V2Limits struct {
@@ -346,6 +352,13 @@ func (e *StrategyEngine) buildHunterV7V2Payload(item hunterV7PromptCandidate, pr
 	if price > 0 && coin.V7Invalidation.Price > 0 {
 		s.InvalidationDistancePct = hunterV7V2Ptr(hunterV7V2Round((coin.V7Invalidation.Price-price)/price*100, 4))
 	}
+	if fe, ok := hunterV7FirstExitFor(price, coin.V7Invalidation.Price, e.hunterV7EffectiveProtector()); ok {
+		s.FirstExitR = fe.R
+		s.FirstExitRule = fe.Rule
+		if fe.WindowMin > 0 {
+			s.FirstExitWindowMin = hunterV7V2Ptr(fe.WindowMin)
+		}
+	}
 	nearest, nearestReward := 0.0, math.Inf(1)
 	for _, t := range coin.V7Targets {
 		r := hunterV7DirectionalRewardPct(price, t.Price, coin.Direction)
@@ -385,7 +398,7 @@ func (e *StrategyEngine) buildHunterV7V2Payload(item hunterV7PromptCandidate, pr
 		ExecutionGuardBlocks:  v2GuardBlocks,
 		ExecutionGuardSummary: v2GuardSummary,
 		LLMRole:               hunterV7V2Enum("role", llmRole),
-		DoctrineVersion: e.hunterV7PromptConfig().DoctrineVersion(),
+		DoctrineVersion:       e.hunterV7PromptConfig().DoctrineVersion(),
 		Limits: hunterV7V2Limits{
 			MinRRRatio:         minRR,
 			MinStopDistancePct: minSL,
