@@ -1674,7 +1674,12 @@ func (at *AutoTrader) verifyHunterV7RESTMicroRefresh(ctx *kernel.Context, decisi
 
 	refreshCtx, cancel := context.WithTimeout(context.Background(), hunterV7RESTRefreshTimeout)
 	defer cancel()
-	refreshed, err := se.RefreshSymbolSnapshot(refreshCtx, decision.Symbol, datafetch.FastKlineIntervals, false)
+	// U31: one retry after a short pause — a single transient refresh
+	// failure must not void an otherwise valid open (observed live:
+	// WLFIUSDT, cycle 156). The retry shares the same timeout budget.
+	refreshed, err := refreshSymbolSnapshotWithRetry(refreshCtx, func(ctx context.Context) (*datafetch.SymbolSnapshot, error) {
+		return se.RefreshSymbolSnapshot(ctx, decision.Symbol, datafetch.FastKlineIntervals, false)
+	})
 	if err != nil {
 		return false, fmt.Errorf("❌ [HUNTER V7 REST] %s %s blocked: symbol REST micro-refresh failed before open: %v",
 			candidate.V7SetupType, decision.Symbol, err)
@@ -3171,4 +3176,20 @@ func positionLeverage(pos map[string]interface{}, def int, symbol, side string) 
 		return def
 	}
 	return int(math.Round(lev))
+}
+
+// refreshSymbolSnapshotWithRetry calls fn once and, on error, retries
+// exactly once after a 500ms pause (or earlier context expiry). The second
+// attempt's result is returned as-is.
+func refreshSymbolSnapshotWithRetry(ctx context.Context, fn func(context.Context) (*datafetch.SymbolSnapshot, error)) (*datafetch.SymbolSnapshot, error) {
+	snap, err := fn(ctx)
+	if err == nil {
+		return snap, nil
+	}
+	select {
+	case <-ctx.Done():
+		return nil, err
+	case <-time.After(500 * time.Millisecond):
+	}
+	return fn(ctx)
 }
