@@ -932,10 +932,7 @@ func (e *StrategyEngine) hunterV7PromptItems(ctx *Context, positionSymbols map[s
 		hunterV7SyncExtensionConditionalStamp(&coin, geometry)
 		coin.V7RRVerdict = nil
 		if isHunterV7RRInfeasibleReason(reason) {
-			cycleNum := ctx.CallCount
-			if cycleNum <= 0 {
-				cycleNum = e.v7CycleCounter
-			}
+			cycleNum := e.v7RecordCycle(ctx.CallCount)
 			ts := ctx.PromptTime
 			if ts.IsZero() {
 				ts = time.Now().UTC()
@@ -966,10 +963,7 @@ func (e *StrategyEngine) hunterV7PromptItems(ctx *Context, positionSymbols map[s
 				logger.Debugf("[HUNTER V7 U13] prompt_final %s %s (%s): regime_against_direction marker absent/unknown (market_regime=%q, stack=%q); treating as non-counter-trend",
 					coin.V7SetupType, coin.Symbol, coin.Direction, coin.V7MarketRegime, coin.V7Stack)
 			} else if isCT {
-				cycleNum := ctx.CallCount
-				if cycleNum <= 0 {
-					cycleNum = e.v7CycleCounter
-				}
+				cycleNum := e.v7RecordCycle(ctx.CallCount)
 				ts := ctx.PromptTime
 				if ts.IsZero() {
 					ts = time.Now().UTC()
