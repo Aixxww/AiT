@@ -549,6 +549,7 @@ type StrategyEngine struct {
 	v7RegimeVetoRecorder HunterV7RegimeVetoRecorder  // optional callback for U13 counter-trend market-open veto diagnostics
 	v7ExpectedR      hunterV7ERState             // U7 shadow E[R] calibration (nil = none)
 	v7CycleCounter   int                         // incremented each scoring call for recorder
+	v7CycleNumberProvider func() int              // U30: authoritative decision-cycle source (trader-owned, DB-seeded); wins over v7CycleCounter for record stamps
 	v7WatchState     *local.V7SignalStateManager // cross-cycle watch upgrade tracker
 	v7T2Store        *local.V7T2EventStore       // cross-cycle Task-2 trigger memory (isolated)
 }
@@ -623,6 +624,29 @@ func (e *StrategyEngine) GetSnapshotEngine() *SnapshotEngine {
 // SetV7SignalRecorder sets the callback for persisting raw V7 signals.
 func (e *StrategyEngine) SetV7SignalRecorder(recorder local.V7SignalRecorder) {
 	e.v7SignalRecorder = recorder
+}
+
+// SetV7CycleNumberProvider installs the authoritative decision-cycle
+// source for V7 record stamps (U30). The engine-local v7CycleCounter is
+// a per-process counter that resets on every restart, which left
+// hunter_v7_signal_records / rr verdict rows unstitchable to
+// decision_records after any redeploy. The trader owns the persistent
+// numbering (seeded from the DB at startup), so when a provider is
+// installed its value wins over every local fallback.
+func (e *StrategyEngine) SetV7CycleNumberProvider(provider func() int) {
+	e.v7CycleNumberProvider = provider
+}
+
+// v7RecordCycle resolves the cycle number stamped on persisted V7
+// records: the trader-provided decision cycle when available, else the
+// given local fallback (engine counter / context call count).
+func (e *StrategyEngine) v7RecordCycle(fallback int) int {
+	if e != nil && e.v7CycleNumberProvider != nil {
+		if n := e.v7CycleNumberProvider(); n > 0 {
+			return n
+		}
+	}
+	return fallback
 }
 
 // SetV7ExpectedRCalibration installs the U7 shadow E[R] calibration used to
@@ -750,7 +774,7 @@ func (e *StrategyEngine) scoreFromSnapshot(snap *datafetch.Snapshot) ([]Candidat
 			if len(rawSignals) == 0 {
 				rawSignals = signals
 			}
-			e.v7SignalRecorder(v7cfg.CycleNumber, e.buildV7SignalRecords(rawSignals, candidates, v7Result.DroppedSignals, coinSource.HunterDirection), v7Result.Regime)
+			e.v7SignalRecorder(e.v7RecordCycle(v7cfg.CycleNumber), e.buildV7SignalRecords(rawSignals, candidates, v7Result.DroppedSignals, coinSource.HunterDirection), v7Result.Regime)
 		}
 
 	case "ai500":
@@ -783,8 +807,8 @@ func (e *StrategyEngine) scoreFromSnapshot(snap *datafetch.Snapshot) ([]Candidat
 func (e *StrategyEngine) hunterV7SignalsToCandidateCoins(signals []local.V7SignalOutput, direction string) []CandidateCoin {
 	cands := AssembleHunterV7CandidateCoins(signals, direction, e.hunterV7ExecutionGeometry())
 	now := time.Now().UTC()
-	e.recordV7RRVerdicts(cands, HunterV7RRVerdictStageAssembly, e.v7CycleCounter, now)
-	e.recordV7RegimeVetoVerdicts(cands, store.V7RegimeVetoStageAssembly, e.v7CycleCounter, now)
+	e.recordV7RRVerdicts(cands, HunterV7RRVerdictStageAssembly, e.v7RecordCycle(e.v7CycleCounter), now)
+	e.recordV7RegimeVetoVerdicts(cands, store.V7RegimeVetoStageAssembly, e.v7RecordCycle(e.v7CycleCounter), now)
 	// U7: shadow E[R] after tiering; nothing downstream reads it.
 	if cal := e.V7ExpectedRCalibration(); cal != nil {
 		HunterV7StampExpectedR(cands, cal, HunterV7RecordTagOptionsFromConfig(e.config).Tags)

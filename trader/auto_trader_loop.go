@@ -18,6 +18,11 @@ const maxDegradedContextCacheAge = 30 * time.Minute
 // runCycle runs one trading cycle (using AI full decision-making)
 func (at *AutoTrader) runCycle() error {
 	resolvedCfg := at.refreshResolved() // #95: resolve the trading config once per cycle
+	// U30: stamp persisted V7 records with the trader's persistent
+	// decision-cycle number (DB-seeded at startup; saveDecision assigns
+	// this pass at.cycleNumber+1), not the engine's per-process counter,
+	// which reset on every restart and broke cycle joins after redeploys.
+	at.strategyEngine.SetV7CycleNumberProvider(func() int { return at.cycleNumber + 1 })
 	at.callCount++
 	cycleNumber := at.callCount
 	startedAt := time.Now()
