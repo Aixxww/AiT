@@ -55,6 +55,11 @@ type ProtectorConfig struct {
 	HardLossSlackMultiplier float64        `json:"hard_loss_slack_multiplier,omitempty"`
 	EarlyLoss               ProtectorLevel `json:"early_loss"`
 	EarlyLossWindowMinutes  float64        `json:"early_loss_window_minutes,omitempty"`
+	// EarlyLossDisabled turns the early-loss branch off entirely (U25).
+	// A bool is required because the numeric fields cannot express "off":
+	// EffectiveProtector treats <= 0 as unset and restores the defaults.
+	// The hard-loss backstop is unaffected.
+	EarlyLossDisabled bool `json:"early_loss_disabled,omitempty"`
 
 	// Profit floor and profit locks.
 	ProfitFloorPeak           ProtectorLevel `json:"profit_floor_peak"`

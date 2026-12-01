@@ -293,14 +293,18 @@ func (e *protectorEngine) choose(state *positionProtectionState, p protectorPos,
 	rawAge := now.Sub(state.OpenedAt)
 
 	// 1. Hard loss (P0-2: a wider planned stop pushes the backstop out).
+	// The early-loss branch is the only part of this rule that can fire
+	// before the planned stop; EarlyLossDisabled (U25) turns just that
+	// branch off, the backstop itself always stays.
+	earlyLoss := !c.EarlyLossDisabled && age <= c.EarlyLossWindow() && p.le(c.EarlyLoss, cur, move)
 	if thr, ok := p.roeOf(c.HardLoss); ok {
 		if state.PlannedStopLossROEPct < thr {
 			thr = state.PlannedStopLossROEPct * c.HardLossSlackMultiplier
 		}
-		if cur <= thr || (age <= c.EarlyLossWindow() && p.le(c.EarlyLoss, cur, move)) {
+		if cur <= thr || earlyLoss {
 			return protectionHardLossClose, dd
 		}
-	} else if age <= c.EarlyLossWindow() && p.le(c.EarlyLoss, cur, move) {
+	} else if earlyLoss {
 		return protectionHardLossClose, dd
 	}
 	giveback := !state.GivebackDone

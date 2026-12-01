@@ -1335,7 +1335,7 @@ func (e *StrategyEngine) writeHunterV7ExpandedCandidate(sb *strings.Builder, ite
 	}
 	sb.WriteString(fmt.Sprintf("#### %d. %s%s%s\n\n", index, pt(coin.Symbol), pt(directionTag), pt(sourceTags)))
 	sb.WriteString(fmt.Sprintf("execution_tier=%s tier_reason=%s\n", pt(item.Tier), pt(item.Reason)))
-	payload := buildHunterV7PromptPayload(coin)
+	payload := e.hunterV7Payload(coin)
 	if payload.ExecutionContract.ExecutionGuardSummary != "" {
 		sb.WriteString(fmt.Sprintf("execution_guard_hard_block: %s\n", pt(payload.ExecutionContract.ExecutionGuardSummary)))
 	}
@@ -1361,13 +1361,13 @@ func (e *StrategyEngine) writeHunterV7ExpandedCandidate(sb *strings.Builder, ite
 func (e *StrategyEngine) formatHunterV7CompactSignalJSON(coin CandidateCoin) string {
 	// Compact JSON is a mask over the full prompt payload (U4.2): same
 	// source struct, subset view, so the two encodings cannot drift.
-	return marshalHunterV7JSON(buildHunterV7PromptPayload(coin).compactView())
+	return marshalHunterV7JSON(e.hunterV7Payload(coin).compactView())
 }
 
 func (e *StrategyEngine) formatHunterV7SignalJSON(coin CandidateCoin) string {
 	// Reads the cached tier verdict; the payload struct owns field order and
 	// tags (U4.1).
-	return marshalHunterV7JSON(buildHunterV7PromptPayload(coin))
+	return marshalHunterV7JSON(e.hunterV7Payload(coin))
 }
 
 // hunterV7ShapeEntrySignalSuffix renders market shape and entry signal only when

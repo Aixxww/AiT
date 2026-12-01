@@ -42,9 +42,16 @@ type V7PromptPayload struct {
 	ConfirmationSummary   *local.V7ConfirmationSummary `json:"confirmation_summary,omitempty"`
 	ExecutionGeometry     *hunterV7ExecutionGeometry   `json:"execution_geometry,omitempty"`
 	LivePriceTiming       *HunterV7LivePriceTiming     `json:"live_price_timing,omitempty"`
-	TP0DistancePct        float64                      `json:"tp0_distance_pct,omitempty"`
-	MoveStopToBreakeven   bool                         `json:"move_stop_to_breakeven,omitempty"`
-	PositionSizeHint      string                       `json:"position_size_hint,omitempty"`
+	// FirstExit* (U25): which backend exit binds first for this
+	// candidate, in R of the planned stop, derived from the strategy's
+	// effective protector config (see hunter_v7_first_exit.go). Stamped
+	// by the engine, not by buildHunterV7PromptPayload.
+	FirstExitR          float64 `json:"first_exit_r,omitempty"`
+	FirstExitRule       string  `json:"first_exit_rule,omitempty"`
+	FirstExitWindowMin  float64 `json:"first_exit_window_min,omitempty"`
+	TP0DistancePct      float64 `json:"tp0_distance_pct,omitempty"`
+	MoveStopToBreakeven bool    `json:"move_stop_to_breakeven,omitempty"`
+	PositionSizeHint    string  `json:"position_size_hint,omitempty"`
 	// ExecutionContract is the machine-derived permission envelope.  It keeps
 	// entry and protection authority with the backend rather than asking the
 	// LLM to reconstruct it from prose examples in the doctrine.
@@ -320,6 +327,9 @@ type hunterV7CompactPromptView struct {
 	ConfirmationSummary   *local.V7ConfirmationSummary `json:"confirmation_summary,omitempty"`
 	ExecutionGeometry     *hunterV7ExecutionGeometry   `json:"execution_geometry,omitempty"`
 	LivePriceTiming       *HunterV7LivePriceTiming     `json:"live_price_timing,omitempty"`
+	FirstExitR            float64                      `json:"first_exit_r,omitempty"`
+	FirstExitRule         string                       `json:"first_exit_rule,omitempty"`
+	FirstExitWindowMin    float64                      `json:"first_exit_window_min,omitempty"`
 	ExecutionContract     hunterV7ExecutionContract    `json:"execution_contract"`
 	EntryZone             local.V7PriceZone            `json:"entry_zone"`
 	Invalidation          local.V7InvalidationRule     `json:"invalidation"`
@@ -354,6 +364,9 @@ func (p V7PromptPayload) compactView() hunterV7CompactPromptView {
 		ConfirmationSummary:   p.ConfirmationSummary,
 		ExecutionGeometry:     p.ExecutionGeometry,
 		LivePriceTiming:       p.LivePriceTiming,
+		FirstExitR:            p.FirstExitR,
+		FirstExitRule:         p.FirstExitRule,
+		FirstExitWindowMin:    p.FirstExitWindowMin,
 		ExecutionContract:     p.ExecutionContract,
 		EntryZone:             p.EntryZone,
 		Invalidation:          p.Invalidation,
