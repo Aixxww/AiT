@@ -2,78 +2,83 @@ package trader
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/Aixxww/AiT/datafetch"
 	"github.com/Aixxww/AiT/kernel"
 	"github.com/Aixxww/AiT/logger"
+	"github.com/Aixxww/AiT/market"
 	"github.com/Aixxww/AiT/provider/local"
+	"github.com/Aixxww/AiT/store"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
+// Protector defaults (U14: the values live in store.ProtectorConfig; these
+// names stay as aliases of the defaults).
 const (
-	positionProtectorFastInterval         = 15 * time.Second
-	positionProtectorBaseInterval         = 30 * time.Second
-	positionProtectorIdleInterval         = 60 * time.Second
-	protectorTP1PnLPct                    = 6.0
-	protectorTP2PnLPct                    = 12.0
-	protectorTP1MinPriceMovePct           = 1.0
-	protectorTP2MinPriceMovePct           = 1.5
-	protectorTP0PnLPct                    = 8.0
-	protectorTP0CloseRatio                = 0.35
-	protectorTP1CloseRatio                = 0.40
-	protectorTP2CloseRatio                = 0.50
-	protectorTrailDrawdownPct             = 35.0
-	protectorDynamicStopMinHoldDuration   = 10 * time.Minute
-	protectorDynamicStopEarlyPeakPnLPct   = 8.0
-	protectorDynamicStopEarlyPriceMovePct = 0.60
-	protectorProfitFloorPeakPnLPct        = 5.0
-	protectorProfitFloorBufferPnLPct      = 0.8
-	protectorProfitFloorNetBufferPnLPct   = 3.0
-	protectorProfitLockMidPeakPnLPct      = 10.0
-	protectorProfitLockHighPeakPnLPct     = 15.0
-	protectorProfitLockMidRatio           = 0.30
-	protectorProfitLockHighRatio          = 0.45
-	protectorProfitLockMidDrawdownPct     = 50.0
-	protectorProfitLockHighDrawdownPct    = 45.0
-	protectorPreTPPeakPnLPct              = 8.0
-	protectorPreTPGivebackPct             = 80.0
-	protectorNearTP1PeakRatio             = 0.95
-	protectorNearTP1SecondChanceRatio     = 0.90
-	protectorNearTP1GivebackPct           = 45.0
-	protectorNearTP1LossExitPnLPct        = -5.0
-	protectorPreTPMinCurrentPnLPct        = 3.0
-	protectorPreTPMinHoldDuration         = 20 * time.Minute
-	protectorEarlyLossCheckDuration       = 15 * time.Minute
-	protectorEarlyLossExitPnLPct          = -8.0
-	protectorHardLossExitPnLPct           = -12.0
-	protectorBreakevenBufferPct           = 0.001
-	protectorDefaultMinCloseNotional      = 12.0
-	hunterV7MicroRefreshMaxSpreadPct      = 0.35
-	hunterV7MicroRefreshMaxDriftPct       = 0.45
-	hunterV7RESTRefreshTimeout            = 3500 * time.Millisecond
-	hunterV7RESTRefreshMaxAgeMs           = int64(120_000)
-	hunterV7RESTRefreshFlowFlipPct        = 0.50
+	positionProtectorFastInterval       = store.DefaultProtectorFastIntervalSeconds * time.Second
+	positionProtectorBaseInterval       = store.DefaultProtectorBaseIntervalSeconds * time.Second
+	positionProtectorIdleInterval       = store.DefaultProtectorIdleIntervalSeconds * time.Second
+	protectorTP1PnLPct                  = store.DefaultProtectorTP1ROEPct
+	protectorTP2PnLPct                  = store.DefaultProtectorTP2ROEPct
+	protectorTP1MinPriceMovePct         = store.DefaultProtectorTP1MinMovePct
+	protectorTP2MinPriceMovePct         = store.DefaultProtectorTP2MinMovePct
+	protectorTP0PnLPct                  = store.DefaultProtectorTP0ROEPct
+	protectorTP0CloseRatio              = store.DefaultProtectorTP0CloseRatio
+	protectorTP1CloseRatio              = store.DefaultProtectorTP1CloseRatio
+	protectorTP2CloseRatio              = store.DefaultProtectorTP2CloseRatio
+	protectorTrailDrawdownPct           = store.DefaultProtectorTrailDrawdownPct
+	protectorDynamicStopEarlyPeakPnLPct = store.DefaultProtectorDynStopEarlyPeakROE
+	protectorProfitFloorNetBufferPnLPct = store.DefaultProtectorProfitFloorNetROE
+	protectorNearTP1PeakRatio           = store.DefaultProtectorNearTP1PeakROE / store.DefaultProtectorTP1ROEPct
+	protectorNearTP1GivebackPct         = store.DefaultProtectorNearTP1GivebackPct
+	protectorPreTPGivebackPct           = store.DefaultProtectorPreTPGivebackPct
+	protectorBreakevenBufferPct         = store.DefaultProtectorBreakevenBufferFrac
+	protectorGivebackCloseRatio         = store.DefaultProtectorGivebackCloseRatio
+	protectorGivebackBreakevenBuffer    = store.DefaultProtectorGivebackBreakevenFrac
+	protectorDefaultMinCloseNotional    = store.DefaultProtectorMinCloseNotional
+	hunterV7MicroRefreshMaxSpreadPct    = 0.35
+	hunterV7RESTRefreshTimeout          = 3500 * time.Millisecond
+	hunterV7RESTRefreshMaxAgeMs         = int64(120_000)
+	hunterV7RESTRefreshFlowFlipPct      = 0.50
 )
 
 type positionProtectionState struct {
-	InitialQuantity   float64
-	TP0Done           bool
-	TP1Done           bool
-	TP2Done           bool
-	PeakPnLPct        float64
-	ActiveStopLoss    float64
-	DynamicStop       float64
-	PlannedTakeProfit float64
-	PlannedTP1        float64
-	PlannedTP2        float64
-	OpenedAt          time.Time
-	LastActionAt      time.Time
-	LastStopUpdateAt  time.Time
+	InitialQuantity float64
+	TP0Done         bool
+	TP1Done         bool
+	TP2Done         bool
+	PeakPnLPct      float64
+	ActiveStopLoss  float64
+	// PlannedStopLossROEPct is the LLM-planned stop distance expressed in
+	// leveraged PnL % (negative). Used to keep the fixed hard-loss backstop
+	// from preempting a wider planned stop (P0-2). Zero = unknown.
+	PlannedStopLossROEPct float64
+	DynamicStop           float64
+	PlannedTakeProfit     float64
+	PlannedTP1            float64
+	PlannedTP2            float64
+	OpenedAt              time.Time
+	LastActionAt          time.Time
+	LastStopUpdateAt      time.Time
+	// F30: giveback and trail closes fire at most once per position.
+	GivebackDone bool
+	TrailDone    bool
+	// ExchangeTakeProfit is the open's effective take-profit, re-placed for
+	// the remainder after a partial (F31). 0 = unknown.
+	ExchangeTakeProfit float64
+	// U14 log-once flags.
+	levelsLogged       bool
+	rUnavailableLogged bool
 }
+
+// protectionNow is the clock used by the position protector. It is a variable
+// (not a direct time.Now call) so simulation harnesses walking historical bars
+// can inject a virtual clock.
+var protectionNow = time.Now
 
 type protectionAction string
 
@@ -109,20 +114,23 @@ func (at *AutoTrader) startDrawdownMonitor() {
 	}()
 }
 
-// checkPositionDrawdown checks position drawdown situation
+// checkPositionDrawdown is the live protector poll: one protectPosition
+// step per open position at the current time (U14 thin adapter).
 func (at *AutoTrader) checkPositionDrawdown() time.Duration {
-	// Get current positions
+	e := at.protectorEngine()
+	observedAt := time.Now() // D6: observations older than an LLM close are skipped
 	positions, err := at.trader.GetPositions()
 	if err != nil {
 		logger.Infof("❌ Drawdown monitoring: failed to get positions: %v", err)
-		return positionProtectorBaseInterval
+		return e.cfg.BaseInterval()
 	}
+	at.clearNakedAlertsForClosedPositions(positions) // AUD-C5
 	if len(positions) == 0 {
-		return positionProtectorIdleInterval
+		return e.cfg.IdleInterval()
 	}
 
-	nextInterval := positionProtectorBaseInterval
-	plannedRiskByPosition := at.latestOpenDecisionRiskByPosition(50)
+	nextInterval := e.cfg.BaseInterval()
+	plannedRiskByPosition := at.latestOpenDecisionRiskByPosition(e.cfg.PlanLookbackRecords)
 	for _, pos := range positions {
 		symbol := pos["symbol"].(string)
 		side := pos["side"].(string)
@@ -139,129 +147,69 @@ func (at *AutoTrader) checkPositionDrawdown() time.Duration {
 			continue
 		}
 
-		leverage := 10 // Default value
-		if lev, ok := pos["leverage"].(float64); ok {
-			leverage = int(lev)
-		}
+		// #93 / AUD-D2: int or float leverage; <= 0 is unknown -> default.
+		leverage := positionLeverage(pos, e.cfg.DefaultLeverage, symbol, side)
 
 		currentPnLPct := calculateLeveragedPnLPct(side, entryPrice, markPrice, leverage)
-		currentPriceMovePct := calculateUnleveragedPnLPct(side, entryPrice, markPrice)
-
-		// Construct unique position identifier (distinguish long/short)
-		posKey := symbol + "_" + side
-
 		openedAt := at.resolveProtectionPositionOpenedAt(symbol, side)
 		at.ensurePeakPnLCacheInitialized(symbol, side, currentPnLPct, openedAt)
 		at.UpdatePeakPnL(symbol, side, currentPnLPct)
-		state := at.getOrCreateProtectionState(posKey, quantity, currentPnLPct, openedAt)
-		if plannedRisk := plannedRiskByPosition[positionRiskKey(symbol, side)]; plannedRisk.stopLoss > 0 || plannedRisk.takeProfit > 0 || plannedRisk.tp0Price > 0 || plannedRisk.tp1Price > 0 || plannedRisk.tp2Price > 0 {
-			state.rememberActiveStopLoss(side, plannedRisk.stopLoss)
-			// Hunter v7's TP0 is the first partial-exit price. Prefer it over
-			// the generic LLM take-profit, while preserving the latter as a
-			// backwards-compatible fallback for non-v7 decisions.
-			if plannedRisk.tp0Price > 0 {
-				state.rememberPlannedTakeProfit(side, plannedRisk.tp0Price)
-			} else {
-				state.rememberPlannedTakeProfit(side, plannedRisk.takeProfit)
-			}
-			state.rememberPlannedTarget(side, &state.PlannedTP1, plannedRisk.tp1Price)
-			state.rememberPlannedTarget(side, &state.PlannedTP2, plannedRisk.tp2Price)
+		obs := protectorObs{
+			Symbol: symbol, Side: side, Entry: entryPrice, Mark: markPrice, Qty: quantity, Leverage: leverage,
+			Now: protectionNow(), OpenedAt: openedAt, Plan: plannedRiskByPosition[positionRiskKey(symbol, side)],
 		}
-		if err := at.updateDynamicProtectionStop(symbol, side, quantity, entryPrice, markPrice, leverage, state); err != nil {
-			logger.Infof("⚠️ Dynamic protection stop update failed (%s %s): %v", symbol, side, err)
+		if at.protectObservedPosition(e, obs, observedAt) {
+			nextInterval = e.cfg.FastInterval()
 		}
-		action, drawdownPct := choosePositionProtectionAction(state, currentPnLPct, currentPriceMovePct)
-		if action == protectionNone && shouldTriggerPlannedTP0Price(side, markPrice, currentPnLPct, state) {
-			action = protectionTP0
-			drawdownPct = protectionDrawdownPct(state, currentPnLPct)
-		}
-		if action == protectionNone && shouldTriggerPlannedTarget(side, markPrice, state.PlannedTP1, state.TP1Done) {
-			action = protectionTP1
-		}
-		if action == protectionNone && shouldTriggerPlannedTarget(side, markPrice, state.PlannedTP2, state.TP2Done) {
-			action = protectionTP2
-		}
-		if shouldUseFastProtectionInterval(state, currentPnLPct) {
-			nextInterval = positionProtectorFastInterval
-		}
-		if action == protectionNone {
-			if currentPnLPct > 3.0 {
-				logger.Infof("📊 Position protector: %s %s | Profit %.2f%% | Peak %.2f%% | Drawdown %.2f%% | Age %s | TP1=%v TP2=%v",
-					symbol, side, currentPnLPct, state.PeakPnLPct, drawdownPct, time.Since(state.OpenedAt).Truncate(time.Second), state.TP1Done, state.TP2Done)
-			}
-			continue
-		}
-
-		closedAll, err := at.executeProtectionAction(symbol, side, quantity, markPrice, entryPrice, action)
-		if err != nil {
-			logger.Infof("❌ Position protector failed (%s %s %s): %v", symbol, side, action, err)
-			continue
-		}
-		at.markProtectionAction(posKey, action, closedAll)
 	}
 	return nextInterval
 }
 
+// protectObservedPosition runs the stop audit and the protector step for
+// one position under its lock (#92 / AUD-D6), so an LLM close and a
+// protector partial, rebuild or close never interleave. A position the LLM
+// closed after observedAt is skipped. It reports whether to fast-poll.
+func (at *AutoTrader) protectObservedPosition(e *protectorEngine, obs protectorObs, observedAt time.Time) bool {
+	l, unlock := at.lockPosition(obs.Symbol, obs.Side)
+	defer unlock()
+	if !l.closedAt.IsZero() && l.closedAt.After(observedAt) {
+		logger.Infof("  [PROTECTOR] %s %s closed by the LLM after this poll's observation; skipped", obs.Symbol, obs.Side)
+		return false
+	}
+	// AUD-C5: the position must have an exchange stop before the
+	// protector rules run (the hard-loss close below is unchanged).
+	if at.auditProtectiveStop(e, obs) {
+		return false // emergency-closed: nothing left to protect
+	}
+	return at.protectPosition(e, obs).FastPoll
+}
+
+// updateDynamicProtectionStop runs the dynamic stop update with the trader's
+// engine at the protector clock.
 func (at *AutoTrader) updateDynamicProtectionStop(symbol, side string, quantity, entryPrice, markPrice float64, leverage int, state *positionProtectionState) error {
-	if state == nil || quantity <= 0 || entryPrice <= 0 || markPrice <= 0 {
+	return at.updateDynamicProtectionStopAt(at.protectorEngine(), symbol, side, quantity, entryPrice, markPrice, leverage, state, protectionNow())
+}
+
+// updateDynamicProtectionStopAt places the engine's dynamic stop candidate
+// (profit floor or DynamicStopManager stop) when it is due and tighter.
+func (at *AutoTrader) updateDynamicProtectionStopAt(e *protectorEngine, symbol, side string, quantity, entryPrice, markPrice float64, leverage int, state *positionProtectionState, now time.Time) error {
+	if state == nil {
 		return nil
 	}
-	if !state.LastStopUpdateAt.IsZero() && time.Since(state.LastStopUpdateAt) < positionProtectorBaseInterval {
+	candidateStop, activeStop := e.dynamicStopCandidate(state, state.protectorPos(side, leverage), quantity, entryPrice, markPrice, now)
+	if candidateStop <= 0 {
 		return nil
 	}
-	baseStop := protectionBaseStopFromRisk(side, entryPrice, leverage)
-	if baseStop <= 0 {
-		return nil
-	}
-	activeStop := mostProtectiveStop(side, state.ActiveStopLoss, state.DynamicStop)
-	if activeStop > 0 && shouldDelayDynamicProtectionStop(state, calculateUnleveragedPnLPct(side, entryPrice, markPrice)) {
-		return nil
-	}
-	maxFavorableDelta := state.PeakPnLPct / 100 / float64(leverage) * entryPrice
-	if maxFavorableDelta < 0 {
-		maxFavorableDelta = 0
-	}
-	isLong := side == "long"
-	stop := DefaultDynamicStopManager().CalcDynamicStop(entryPrice, baseStop, markPrice, maxFavorableDelta, time.Since(state.OpenedAt), 50, isLong)
-	floorStop := protectionProfitFloorStop(side, entryPrice, leverage, state.PeakPnLPct)
-	candidateStop := 0.0
-	if isStopOnProtectiveSide(side, stop, markPrice) {
-		candidateStop = mostProtectiveStop(side, candidateStop, stop)
-	}
-	if isStopOnProtectiveSide(side, floorStop, markPrice) {
-		candidateStop = mostProtectiveStop(side, candidateStop, floorStop)
-	}
-	if candidateStop <= 0 || !isMoreProtectiveStop(side, candidateStop, activeStop) {
-		return nil
-	}
-	positionSide := "SHORT"
-	if isLong {
-		positionSide = "LONG"
-	}
-	if err := at.trader.CancelStopLossOrders(symbol); err != nil {
-		return err
-	}
-	if err := at.trader.SetStopLoss(symbol, positionSide, quantity, candidateStop); err != nil {
+	// F27/F28: side-scoped owned stop cancel (take-profit kept), then a
+	// confirmed replacement; an unprotected position is emergency-closed.
+	if placed, err := at.replaceDynamicStop(symbol, side, quantity, candidateStop); !placed {
 		return err
 	}
 	state.DynamicStop = candidateStop
 	state.ActiveStopLoss = candidateStop
-	state.LastStopUpdateAt = time.Now()
+	state.LastStopUpdateAt = now
 	logger.Infof("🛡 Dynamic protection stop updated: %s %s | qty %.8f | stop %.8f | previous_stop %.8f | peak %.2f%%", symbol, side, quantity, candidateStop, activeStop, state.PeakPnLPct)
 	return nil
-}
-
-func shouldDelayDynamicProtectionStop(state *positionProtectionState, currentPriceMovePct float64) bool {
-	if state == nil || state.OpenedAt.IsZero() {
-		return false
-	}
-	if time.Since(state.OpenedAt) >= protectorDynamicStopMinHoldDuration {
-		return false
-	}
-	if state.PeakPnLPct >= protectorDynamicStopEarlyPeakPnLPct {
-		return false
-	}
-	return currentPriceMovePct < protectorDynamicStopEarlyPriceMovePct
 }
 
 func (state *positionProtectionState) rememberActiveStopLoss(side string, stop float64) {
@@ -269,6 +217,13 @@ func (state *positionProtectionState) rememberActiveStopLoss(side string, stop f
 		return
 	}
 	state.ActiveStopLoss = mostProtectiveStop(side, state.ActiveStopLoss, stop)
+}
+
+// microTP0Price caps the planned TP0 distance (P1-4) with the default
+// protector config: a planned TP0 is pulled in to max(0.55% price, 0.45 x
+// stop distance); it is never moved farther away.
+func microTP0Price(side string, entryPrice, stopLoss, plannedTP0 float64) float64 {
+	return defaultProtectorEngine().microTP0(side, entryPrice, stopLoss, plannedTP0)
 }
 
 func (state *positionProtectionState) rememberPlannedTakeProfit(side string, takeProfit float64) {
@@ -316,59 +271,15 @@ func mostProtectiveStop(side string, a, b float64) float64 {
 }
 
 func protectionBaseStopFromRisk(side string, entryPrice float64, leverage int) float64 {
-	if entryPrice <= 0 || leverage <= 0 {
-		return 0
-	}
-	riskPct := 0.35 / float64(leverage)
-	if riskPct <= 0 {
-		return 0
-	}
-	if side == "long" {
-		return entryPrice * (1 - riskPct)
-	}
-	return entryPrice * (1 + riskPct)
+	return defaultProtectorEngine().baseStop(protectorPos{Side: side, Leverage: leverage}, entryPrice)
 }
 
 func protectionProfitFloorStop(side string, entryPrice float64, leverage int, peakPnLPct float64) float64 {
-	if entryPrice <= 0 || leverage <= 0 || peakPnLPct < protectorProfitFloorPeakPnLPct {
-		return 0
-	}
-	lockPnLPct := math.Max(protectorProfitFloorBufferPnLPct, protectorProfitFloorNetBufferPnLPct)
-	switch {
-	case peakPnLPct >= protectorProfitLockHighPeakPnLPct:
-		lockPnLPct = math.Max(lockPnLPct, peakPnLPct*protectorProfitLockHighRatio)
-	case peakPnLPct >= protectorProfitLockMidPeakPnLPct:
-		lockPnLPct = math.Max(lockPnLPct, peakPnLPct*protectorProfitLockMidRatio)
-	}
-	priceMovePct := lockPnLPct / 100 / float64(leverage)
-	if side == "long" {
-		return entryPrice * (1 + priceMovePct)
-	}
-	return entryPrice * (1 - priceMovePct)
-}
-
-func protectionPositionAge(state *positionProtectionState) time.Duration {
-	if state == nil || state.OpenedAt.IsZero() {
-		return 0
-	}
-	return time.Since(state.OpenedAt)
+	return defaultProtectorEngine().profitFloorStop(protectorPos{Side: side, Leverage: leverage}, entryPrice, peakPnLPct)
 }
 
 func isMoreProtectiveStop(side string, next, prev float64) bool {
-	if next <= 0 {
-		return false
-	}
-	if prev <= 0 {
-		return true
-	}
-	minDelta := prev * 0.0002
-	if minDelta <= 0 {
-		minDelta = 0.00000001
-	}
-	if side == "long" {
-		return next > prev+minDelta
-	}
-	return next < prev-minDelta
+	return defaultProtectorEngine().moreProtective(side, next, prev)
 }
 
 func isStopOnProtectiveSide(side string, stop, markPrice float64) bool {
@@ -382,11 +293,7 @@ func isStopOnProtectiveSide(side string, stop, markPrice float64) bool {
 }
 
 func shouldUseFastProtectionInterval(state *positionProtectionState, currentPnLPct float64) bool {
-	if state == nil {
-		return false
-	}
-	nearTP1PeakPnLPct := protectorTP1PnLPct * protectorNearTP1PeakRatio
-	return state.TP1Done || state.PeakPnLPct >= nearTP1PeakPnLPct || currentPnLPct >= nearTP1PeakPnLPct
+	return defaultProtectorEngine().fastPoll(state, protectorPos{}, currentPnLPct, 0)
 }
 
 func shouldTriggerPlannedTP0Price(side string, markPrice, currentPnLPct float64, state *positionProtectionState) bool {
@@ -439,71 +346,10 @@ func calculateUnleveragedPnLPct(side string, entryPrice, markPrice float64) floa
 	return ((entryPrice - markPrice) / entryPrice) * 100
 }
 
+// choosePositionProtectionAction applies the default protector rules at the
+// protector clock (ROE % and price % readings).
 func choosePositionProtectionAction(state *positionProtectionState, currentPnLPct, currentPriceMovePct float64) (protectionAction, float64) {
-	if state == nil {
-		return protectionNone, 0
-	}
-	if currentPnLPct > state.PeakPnLPct {
-		state.PeakPnLPct = currentPnLPct
-	}
-	drawdownPct := 0.0
-	if state.PeakPnLPct > 0 && currentPnLPct < state.PeakPnLPct {
-		drawdownPct = ((state.PeakPnLPct - currentPnLPct) / state.PeakPnLPct) * 100
-	}
-	age := protectionPositionAge(state)
-	if currentPnLPct <= protectorHardLossExitPnLPct ||
-		(age <= protectorEarlyLossCheckDuration && currentPnLPct <= protectorEarlyLossExitPnLPct) {
-		return protectionHardLossClose, drawdownPct
-	}
-	if state.PeakPnLPct >= protectorProfitFloorPeakPnLPct && currentPnLPct <= 0 {
-		return protectionGivebackClose, drawdownPct
-	}
-	if !state.TP0Done && state.PeakPnLPct >= protectorTP0PnLPct && currentPnLPct >= protectorTP0PnLPct {
-		return protectionTP0, drawdownPct
-	}
-	if state.PeakPnLPct >= protectorProfitLockHighPeakPnLPct && currentPnLPct > 0 && drawdownPct >= protectorProfitLockHighDrawdownPct {
-		return protectionGivebackClose, drawdownPct
-	}
-	if state.PeakPnLPct >= protectorProfitLockMidPeakPnLPct && currentPnLPct > 0 && drawdownPct >= protectorProfitLockMidDrawdownPct {
-		return protectionGivebackClose, drawdownPct
-	}
-	if !state.TP1Done && currentPnLPct >= protectorTP1PnLPct && currentPriceMovePct >= protectorTP1MinPriceMovePct {
-		return protectionTP1, drawdownPct
-	}
-	if state.TP0Done && !state.TP1Done && state.PeakPnLPct >= protectorProfitLockHighPeakPnLPct && currentPnLPct >= protectorTP0PnLPct {
-		return protectionTP1, drawdownPct
-	}
-	if state.TP1Done && !state.TP2Done && currentPnLPct >= protectorTP2PnLPct && currentPriceMovePct >= protectorTP2MinPriceMovePct {
-		return protectionTP2, drawdownPct
-	}
-	if state.TP1Done && state.PeakPnLPct >= protectorTP1PnLPct && currentPnLPct > 0 && drawdownPct >= protectorTrailDrawdownPct {
-		return protectionTrailClose, drawdownPct
-	}
-	nearTP1PeakPnLPct := protectorTP1PnLPct * protectorNearTP1PeakRatio
-	secondChancePnLPct := protectorTP1PnLPct * protectorNearTP1SecondChanceRatio
-	if !state.TP1Done &&
-		state.PeakPnLPct >= nearTP1PeakPnLPct &&
-		currentPriceMovePct >= protectorTP1MinPriceMovePct &&
-		currentPnLPct >= secondChancePnLPct &&
-		time.Since(state.OpenedAt) >= protectorPreTPMinHoldDuration {
-		return protectionGivebackClose, drawdownPct
-	}
-	if !state.TP1Done &&
-		state.PeakPnLPct >= nearTP1PeakPnLPct &&
-		time.Since(state.OpenedAt) >= protectorPreTPMinHoldDuration &&
-		drawdownPct >= protectorNearTP1GivebackPct &&
-		((currentPnLPct >= protectorPreTPMinCurrentPnLPct && currentPriceMovePct >= protectorTP1MinPriceMovePct) || currentPnLPct <= protectorNearTP1LossExitPnLPct) {
-		return protectionGivebackClose, drawdownPct
-	}
-	if !state.TP1Done &&
-		state.PeakPnLPct >= protectorPreTPPeakPnLPct &&
-		currentPnLPct >= protectorPreTPMinCurrentPnLPct &&
-		currentPriceMovePct >= protectorTP1MinPriceMovePct &&
-		time.Since(state.OpenedAt) >= protectorPreTPMinHoldDuration &&
-		drawdownPct >= protectorPreTPGivebackPct {
-		return protectionGivebackClose, drawdownPct
-	}
-	return protectionNone, drawdownPct
+	return defaultProtectorEngine().choose(state, protectorPos{}, currentPnLPct, currentPriceMovePct, protectionNow())
 }
 
 func (at *AutoTrader) getOrCreateProtectionState(posKey string, quantity, currentPnLPct float64, openedAt time.Time) *positionProtectionState {
@@ -528,6 +374,11 @@ func (at *AutoTrader) getOrCreateProtectionState(posKey string, quantity, curren
 			PeakPnLPct:      peakPnLPct,
 			OpenedAt:        openedAt,
 		}
+		// #93 / AUD-D4: a restart resumes the persisted flags, peak and
+		// first-seen time instead of starting the position over.
+		if sym, side, ok := splitPosKey(posKey); ok {
+			applyPersistedProtection(state, at.positionLifecycleRow(sym, side, true))
+		}
 		at.protectionState[posKey] = state
 		return state
 	}
@@ -550,9 +401,17 @@ func (at *AutoTrader) resolveProtectionPositionOpenedAt(symbol, side string) tim
 	if firstSeen, ok := at.positionFirstSeenTime[posKey]; ok && firstSeen > 0 {
 		return time.UnixMilli(firstSeen)
 	}
+	// #93 / AUD-D4: the first-seen time survives a restart.
 	now := time.Now()
-	at.positionFirstSeenTime[posKey] = now.UnixMilli()
-	return now
+	firstSeen := now.UnixMilli()
+	if persisted := at.persistedFirstSeen(symbol, side, firstSeen); persisted > 0 {
+		firstSeen = persisted
+	}
+	if at.positionFirstSeenTime == nil {
+		at.positionFirstSeenTime = map[string]int64{}
+	}
+	at.positionFirstSeenTime[posKey] = firstSeen
+	return time.UnixMilli(firstSeen)
 }
 
 func (at *AutoTrader) markProtectionAction(posKey string, action protectionAction, closedAll bool) {
@@ -567,73 +426,65 @@ func (at *AutoTrader) markProtectionAction(posKey string, action protectionActio
 		return
 	}
 	state.LastActionAt = time.Now()
-	switch action {
-	case protectionTP0:
-		state.TP0Done = true
-	case protectionTP1:
-		state.TP1Done = true
-	case protectionTP2:
-		state.TP2Done = true
-	case protectionTrailClose, protectionGivebackClose, protectionHardLossClose:
-		delete(at.protectionState, posKey)
+	markProtectionDone(state, action)
+	if sym, side, ok := splitPosKey(posKey); ok {
+		at.persistProtectionState(sym, side, state) // #93 / AUD-D4
 	}
 }
 
 func (at *AutoTrader) executeProtectionAction(symbol, side string, quantity, markPrice, entryPrice float64, action protectionAction) (bool, error) {
-	switch action {
-	case protectionTP0:
-		closeQty, closeAll := at.protectionCloseQuantity(quantity, markPrice, protectorTP0CloseRatio)
-		logger.Infof("🟢 TP0 protection triggered: %s %s | close %.8f / %.8f | mark %.8f", symbol, side, closeQty, quantity, markPrice)
-		if closeAll {
-			return true, at.closeProtectedPosition(symbol, side, 0, string(action))
-		}
-		if err := at.closeProtectedPosition(symbol, side, closeQty, string(action)); err != nil {
-			return false, err
-		}
-		if err := at.rebuildProtectionStops(symbol, side, quantity-closeQty, entryPrice); err != nil {
-			logger.Infof("⚠️ Failed to rebuild stops after TP0 close (%s %s): %v", symbol, side, err)
-		}
-		return false, nil
-	case protectionTP1:
-		closeQty, closeAll := at.protectionCloseQuantity(quantity, markPrice, protectorTP1CloseRatio)
-		logger.Infof("🟢 TP1 protection triggered: %s %s | close %.8f / %.8f | mark %.8f", symbol, side, closeQty, quantity, markPrice)
-		if closeAll {
-			return true, at.closeProtectedPosition(symbol, side, 0, string(action))
-		}
-		if err := at.closeProtectedPosition(symbol, side, closeQty, string(action)); err != nil {
-			return false, err
-		}
-		if err := at.rebuildProtectionStops(symbol, side, quantity-closeQty, entryPrice); err != nil {
-			logger.Infof("⚠️ Failed to rebuild stops after TP1 close (%s %s): %v", symbol, side, err)
-		}
-		return false, nil
-	case protectionTP2:
-		closeQty, closeAll := at.protectionCloseQuantity(quantity, markPrice, protectorTP2CloseRatio)
-		logger.Infof("🟢 TP2 protection triggered: %s %s | close %.8f / %.8f | mark %.8f", symbol, side, closeQty, quantity, markPrice)
-		if closeAll {
-			return true, at.closeProtectedPosition(symbol, side, 0, string(action))
-		}
-		if err := at.closeProtectedPosition(symbol, side, closeQty, string(action)); err != nil {
-			return false, err
-		}
-		if err := at.rebuildProtectionStops(symbol, side, quantity-closeQty, entryPrice); err != nil {
-			logger.Infof("⚠️ Failed to rebuild stops after TP2 close (%s %s): %v", symbol, side, err)
-		}
-		return false, nil
-	case protectionTrailClose, protectionGivebackClose, protectionHardLossClose:
-		logger.Infof("🟢 Trail protection close triggered: %s %s | action=%s | mark %.8f", symbol, side, action, markPrice)
+	return at.executeProtectionActionWith(at.protectorEngine(), symbol, side, quantity, markPrice, entryPrice, action)
+}
+
+// executeProtectionActionWith closes the action's share and re-protects the
+// remainder (stop, then take-profit). A hard loss closes everything.
+func (at *AutoTrader) executeProtectionActionWith(e *protectorEngine, symbol, side string, quantity, markPrice, entryPrice float64, action protectionAction) (bool, error) {
+	if action == protectionHardLossClose {
+		logger.Infof("🟢 Hard-loss protection triggered: %s %s | mark %.8f", symbol, side, markPrice)
 		return true, at.closeProtectedPosition(symbol, side, 0, string(action))
-	default:
+	}
+	ratio, buffer, ok := e.partial(action)
+	if !ok {
 		return false, nil
 	}
+	closeQty, closeAll := at.protectionCloseQuantityWith(e, quantity, markPrice, ratio)
+	switch action {
+	case protectionTrailClose, protectionGivebackClose:
+		// P0-3: a staged partial close with the stop moved to breakeven
+		// plus a buffer wide enough to survive a normal pullback.
+		logger.Infof("🟢 Giveback/trail protection triggered: %s %s | action=%s | close %.8f / %.8f | mark %.8f", symbol, side, action, closeQty, quantity, markPrice)
+	default:
+		logger.Infof("🟢 %s protection triggered: %s %s | close %.8f / %.8f | mark %.8f", strings.ToUpper(string(action)), symbol, side, closeQty, quantity, markPrice)
+	}
+	if closeAll {
+		return true, at.closeProtectedPosition(symbol, side, 0, string(action))
+	}
+	if err := at.closeProtectedPosition(symbol, side, closeQty, string(action)); err != nil {
+		return false, err
+	}
+	// U29: a TP0 partial on a planned-TP position whose TP1 is still
+	// ahead does not raise the remainder's stop to breakeven; the stop
+	// is re-placed at the currently active level, resized.
+	deferBreakeven := false
+	if action == protectionTP0 {
+		if st := at.protectionStateFor(symbol, side); st != nil && st.PlannedTP1 > 0 && !st.TP1Done {
+			deferBreakeven = true
+			logger.Infof("  🛡 [PROTECTOR] %s %s breakeven rebuild deferred until TP1 (U29)", symbol, side)
+		}
+	}
+	return at.reprotectAfterPartialAt(symbol, side, quantity-closeQty, entryPrice, markPrice, buffer, action, deferBreakeven), nil
 }
 
 func (at *AutoTrader) protectionCloseQuantity(quantity, markPrice, ratio float64) (float64, bool) {
+	return at.protectionCloseQuantityWith(at.protectorEngine(), quantity, markPrice, ratio)
+}
+
+func (at *AutoTrader) protectionCloseQuantityWith(e *protectorEngine, quantity, markPrice, ratio float64) (float64, bool) {
 	if quantity <= 0 || ratio <= 0 {
 		return 0, true
 	}
 	closeQty := quantity * ratio
-	minNotional := at.minProtectionCloseNotional()
+	minNotional := at.minProtectionCloseNotionalWith(e)
 	if closeQty*markPrice < minNotional || (quantity-closeQty)*markPrice < minNotional {
 		return quantity, true
 	}
@@ -641,26 +492,95 @@ func (at *AutoTrader) protectionCloseQuantity(quantity, markPrice, ratio float64
 }
 
 func (at *AutoTrader) minProtectionCloseNotional() float64 {
+	return at.minProtectionCloseNotionalWith(at.protectorEngine())
+}
+
+func (at *AutoTrader) minProtectionCloseNotionalWith(e *protectorEngine) float64 {
 	if at.config.StrategyConfig != nil && at.config.StrategyConfig.RiskControl.MinPositionSize > 0 {
 		return at.config.StrategyConfig.RiskControl.MinPositionSize
 	}
-	return protectorDefaultMinCloseNotional
+	return e.cfg.MinCloseNotional
 }
 
-func (at *AutoTrader) rebuildProtectionStops(symbol, side string, remainingQty, entryPrice float64) error {
+// rebuildProtectionStopsWithBuffer re-protects the remainder after a partial
+// with a stop at breakeven +/- buffer (fraction, e.g. 0.0015 = 0.15%), or at
+// the position's active stop when that is more protective (F29: never
+// loosen), and records the placed stop in the protection state.
+func (at *AutoTrader) rebuildProtectionStopsWithBuffer(symbol, side string, remainingQty, entryPrice, buffer float64) (bool, error) {
+	return at.rebuildProtectionStopsAt(symbol, side, remainingQty, entryPrice, 0, buffer, false)
+}
+
+// rebuildProtectionStopsAt places the remainder's stop after a partial.
+//   - #93 / AUD-D1: with a known mark, the stop is clamped to the protective
+//     side of mark (isStopOnProtectiveSide). The exchange would reject a stop
+//     on the wrong side ("would immediately trigger") after the old stop was
+//     cancelled. If no valid clamped stop exists, the remainder is closed
+//     deliberately instead of through the error path.
+//   - #93 / AUD-D5: only stops are cancelled and replaced; the side's
+//     take-profit is never cancelled here (reprotectAfterPartialAt re-places
+//     one only when none is open).
+func (at *AutoTrader) rebuildProtectionStopsAt(symbol, side string, remainingQty, entryPrice, markPrice, buffer float64, deferBreakeven bool) (bool, error) {
 	if remainingQty <= 0 {
-		return nil
+		return false, nil
 	}
-	if err := at.trader.CancelStopOrders(symbol); err != nil {
-		return err
+	state := at.protectionStateFor(symbol, side)
+	stopPrice := partialRebuildStopPrice(state, side, entryPrice, buffer, deferBreakeven)
+	if deferBreakeven && markPrice > 0 && !isStopOnProtectiveSide(side, stopPrice, markPrice) {
+		// U29: the kept stop has already been crossed by the mark; the
+		// exchange-side stop is the one that should have fired. Leave
+		// it in place rather than clamping to the mark (which would
+		// tighten the runner out) or closing the remainder.
+		logger.Infof("  🛡 [PROTECTOR] %s %s breakeven deferred (U29): kept stop %.8f is on the wrong side of mark %.8f; leaving the existing stop in place", symbol, side, stopPrice, markPrice)
+		return false, nil
 	}
-	stopPrice := entryPrice
+	if markPrice > 0 && !isStopOnProtectiveSide(side, stopPrice, markPrice) {
+		clamped, ok := clampStopToProtectiveSide(side, markPrice, buffer)
+		if !ok {
+			logger.Warnf("  🛡 [PROTECTOR] %s %s rebuild stop %.8f is on the wrong side of mark %.8f and cannot be clamped; closing the remainder deliberately", symbol, side, stopPrice, markPrice)
+			if err := at.closeProtectedPosition(symbol, side, 0, "rebuild_stop_unclampable"); err != nil {
+				return false, err
+			}
+			return true, nil
+		}
+		logger.Infof("  🛡 [PROTECTOR] %s %s rebuild stop %.8f is on the wrong side of mark %.8f; clamped to %.8f", symbol, side, stopPrice, markPrice, clamped)
+		stopPrice = clamped
+	}
+	// F27/F28: side-scoped owned cancel (stops only, D5), then a confirmed replacement.
+	closedAll, err := at.replaceProtectiveStop(symbol, side, remainingQty, stopPrice, true)
+	if state != nil && !closedAll && (err == nil || errors.Is(err, errProtectionCancelUnconfirmed)) {
+		at.protectionStateMutex.Lock()
+		state.ActiveStopLoss = stopPrice
+		at.protectionStateMutex.Unlock()
+	}
+	return closedAll, err
+}
+
+// clampStopToProtectiveSide is the closest valid stop on the protective side
+// of mark: one buffer away from it (at least 0.05%). ok=false when no valid
+// stop exists.
+func clampStopToProtectiveSide(side string, markPrice, buffer float64) (float64, bool) {
+	if markPrice <= 0 {
+		return 0, false
+	}
+	gap := buffer
+	if gap < 0.0005 {
+		gap = 0.0005
+	}
+	stop := markPrice * (1 + gap)
 	if side == "long" {
-		stopPrice = entryPrice * (1 + protectorBreakevenBufferPct)
-		return at.trader.SetStopLoss(symbol, "LONG", remainingQty, stopPrice)
+		stop = markPrice * (1 - gap)
 	}
-	stopPrice = entryPrice * (1 - protectorBreakevenBufferPct)
-	return at.trader.SetStopLoss(symbol, "SHORT", remainingQty, stopPrice)
+	if !isStopOnProtectiveSide(side, stop, markPrice) {
+		return 0, false
+	}
+	return stop, true
+}
+
+// protectionStateFor returns the protection state of a position, or nil.
+func (at *AutoTrader) protectionStateFor(symbol, side string) *positionProtectionState {
+	at.protectionStateMutex.Lock()
+	defer at.protectionStateMutex.Unlock()
+	return at.protectionState[symbol+"_"+side]
 }
 
 func (at *AutoTrader) closeProtectedPosition(symbol, side string, quantity float64, closeReason string) error {
@@ -681,6 +601,9 @@ func (at *AutoTrader) closeProtectedPosition(symbol, side string, quantity float
 		return fmt.Errorf("unknown position direction: %s", side)
 	}
 	at.markPendingProtectedClose(symbol, side, closeReason)
+	if quantity <= 0 {
+		at.markLifecycleClosed(symbol, side, "closed by the protector: "+closeReason)
+	}
 	return nil
 }
 
@@ -741,17 +664,23 @@ func (at *AutoTrader) GetPeakPnLCache() map[string]float64 {
 // UpdatePeakPnL updates peak profit cache
 func (at *AutoTrader) UpdatePeakPnL(symbol, side string, currentPnLPct float64) {
 	at.peakPnLCacheMutex.Lock()
-	defer at.peakPnLCacheMutex.Unlock()
 
 	posKey := symbol + "_" + side
+	raised := false
 	if peak, exists := at.peakPnLCache[posKey]; exists {
 		// Update peak (if long, take larger value; if short, currentPnLPct is negative, also compare)
 		if currentPnLPct > peak {
 			at.peakPnLCache[posKey] = currentPnLPct
+			raised = true
 		}
 	} else {
 		// First time recording
 		at.peakPnLCache[posKey] = currentPnLPct
+		raised = true
+	}
+	at.peakPnLCacheMutex.Unlock()
+	if raised {
+		at.persistPeakPnL(symbol, side, currentPnLPct) // #93 / AUD-D4
 	}
 }
 
@@ -765,9 +694,11 @@ func (at *AutoTrader) ensurePeakPnLCacheInitialized(symbol, side string, current
 	at.peakPnLCacheMutex.RUnlock()
 
 	peak := currentPnLPct
-	if recovered := at.recoverPositionPeakPnLPctFromRecentPrompts(symbol, side, openedAt); recovered > peak {
-		peak = recovered
-		logger.Infof("📈 Restored position peak PnL from recent decisions: %s %s peak=%.2f%%", symbol, side, peak)
+	// #93 / AUD-D4: the peak comes from the lifecycle record, never from
+	// the last 20 prompts.
+	if persisted := at.persistedPeakPnL(symbol, side); persisted > peak {
+		peak = persisted
+		logger.Infof("📈 Restored position peak PnL from the lifecycle record: %s %s peak=%.2f%%", symbol, side, peak)
 	}
 
 	at.peakPnLCacheMutex.Lock()
@@ -783,38 +714,6 @@ func (at *AutoTrader) ensurePeakPnLCacheInitialized(symbol, side string, current
 	return peak
 }
 
-func (at *AutoTrader) recoverPositionPeakPnLPctFromRecentPrompts(symbol, side string, openedAt time.Time) float64 {
-	if at == nil || at.store == nil || symbol == "" || side == "" {
-		return 0
-	}
-	records, err := at.store.Decision().GetLatestRecords(at.id, 20)
-	if err != nil {
-		logger.Infof("⚠️ Failed to recover peak PnL from decision history: %v", err)
-		return 0
-	}
-	pattern := regexp.MustCompile(`(?m)\b` + regexp.QuoteMeta(strings.ToUpper(symbol)) + `\s+` + regexp.QuoteMeta(strings.ToUpper(side)) + `\s+\|[^\n]*Peak PnL\s*([+-]?\d+(?:\.\d+)?)%`)
-	peak := 0.0
-	for _, record := range records {
-		if record == nil || record.InputPrompt == "" {
-			continue
-		}
-		if !openedAt.IsZero() && record.Timestamp.Before(openedAt.Add(-1*time.Minute)) {
-			continue
-		}
-		matches := pattern.FindAllStringSubmatch(record.InputPrompt, -1)
-		for _, match := range matches {
-			if len(match) < 2 {
-				continue
-			}
-			value, err := strconv.ParseFloat(match[1], 64)
-			if err == nil && value > peak {
-				peak = value
-			}
-		}
-	}
-	return peak
-}
-
 // ClearPeakPnLCache clears peak cache for specified position
 func (at *AutoTrader) ClearPeakPnLCache(symbol, side string) {
 	at.peakPnLCacheMutex.Lock()
@@ -822,6 +721,7 @@ func (at *AutoTrader) ClearPeakPnLCache(symbol, side string) {
 
 	posKey := symbol + "_" + side
 	delete(at.peakPnLCache, posKey)
+	at.lifecycleRows.drop(posKey) // a new open gets its own row
 	at.protectionStateMutex.Lock()
 	defer at.protectionStateMutex.Unlock()
 	delete(at.protectionState, posKey)
@@ -847,20 +747,11 @@ func (at *AutoTrader) enforcePositionValueRatio(positionSizeUSD float64, equity 
 		return positionSizeUSD, false
 	}
 
-	riskControl := at.config.StrategyConfig.RiskControl
-
-	// Get the appropriate position value ratio limit
-	var maxPositionValueRatio float64
+	// #95: effective ratio from the resolver (defaults 5x BTC/ETH, 1x alts).
+	resolved := at.resolved()
+	maxPositionValueRatio := resolved.AltcoinPositionValueRatio
 	if isBTCETH(symbol) {
-		maxPositionValueRatio = riskControl.BTCETHMaxPositionValueRatio
-		if maxPositionValueRatio <= 0 {
-			maxPositionValueRatio = 5.0 // Default: 5x for BTC/ETH
-		}
-	} else {
-		maxPositionValueRatio = riskControl.AltcoinMaxPositionValueRatio
-		if maxPositionValueRatio <= 0 {
-			maxPositionValueRatio = 1.0 // Default: 1x for altcoins
-		}
+		maxPositionValueRatio = resolved.BTCETHPositionValueRatio
 	}
 
 	// Calculate max allowed position value = equity × ratio
@@ -882,10 +773,7 @@ func (at *AutoTrader) enforceMinPositionSize(positionSizeUSD float64) error {
 		return nil
 	}
 
-	minSize := at.config.StrategyConfig.RiskControl.MinPositionSize
-	if minSize <= 0 {
-		minSize = 12 // Default: 12 USDT
-	}
+	minSize := at.resolved().MinPositionSizeUSD // #95 (default 12 USDT)
 
 	if positionSizeUSD < minSize {
 		return fmt.Errorf("❌ [RISK CONTROL] Position %.2f USDT below minimum (%.2f USDT)", positionSizeUSD, minSize)
@@ -893,19 +781,225 @@ func (at *AutoTrader) enforceMinPositionSize(positionSizeUSD float64) error {
 	return nil
 }
 
-// enforceMaxPositions checks maximum positions count (CODE ENFORCED)
+// enforceMaxPositions checks maximum positions count (CODE ENFORCED). The
+// strategy's max_positions is authoritative (#77): a missing or invalid value
+// blocks the open with a validation error instead of defaulting to 3.
 func (at *AutoTrader) enforceMaxPositions(currentPositionCount int) error {
 	if at.config.StrategyConfig == nil {
 		return nil
 	}
 
-	maxPositions := at.config.StrategyConfig.RiskControl.MaxPositions
-	if maxPositions <= 0 {
-		maxPositions = 3 // Default: 3 positions
+	resolved := at.resolved() // #95
+	maxPositions, err := resolved.MaxPositions, resolved.MaxPositionsErr
+	if err != nil {
+		return fmt.Errorf("❌ [RISK CONTROL] open blocked: %w", err)
 	}
 
 	if currentPositionCount >= maxPositions {
 		return fmt.Errorf("❌ [RISK CONTROL] Already at max positions (%d/%d)", currentPositionCount, maxPositions)
+	}
+	return nil
+}
+
+// Reason codes for the max margin usage gate (#159). They are embedded in
+// the rejection error so they land in the decision record and the log like
+// the other risk rejections.
+const (
+	marginUsageExceededCode        = "margin_usage_exceeded"
+	marginUsageDataUnavailableCode = "margin_usage_data_unavailable"
+)
+
+// accountMarginFigures extracts the account-level figures the margin usage
+// gate needs from a trader balance map (the map GetBalance already returns
+// to the open path; no extra exchange call is made). Equity is the
+// account-level margin balance: totalEquity when the adapter provides it,
+// else totalWalletBalance + totalUnrealizedProfit (the derivation
+// auto_trader_decision.go uses). Used margin is the adapter's
+// totalInitialMargin when provided (Binance and Aster expose it from the
+// same account response), else equity - availableBalance, which on
+// cross-margin accounts equals the initial margin locked by positions and
+// open orders. ok is false when the figures cannot be obtained or are
+// inconsistent, so the caller can fail closed.
+func accountMarginFigures(balance map[string]interface{}) (usedMargin, equity float64, ok bool) {
+	if balance == nil {
+		return 0, 0, false
+	}
+	if eq, isFloat := balance["totalEquity"].(float64); isFloat && eq > 0 {
+		equity = eq
+	} else if wallet, isFloat := balance["totalWalletBalance"].(float64); isFloat {
+		upl, _ := balance["totalUnrealizedProfit"].(float64)
+		equity = wallet + upl
+	}
+	if equity <= 0 {
+		return 0, 0, false
+	}
+	if im, isFloat := balance["totalInitialMargin"].(float64); isFloat {
+		if im < 0 {
+			return 0, 0, false
+		}
+		return im, equity, true
+	}
+	avail, isFloat := balance["availableBalance"].(float64)
+	if !isFloat {
+		return 0, 0, false
+	}
+	used := equity - avail
+	if used < 0 {
+		return 0, 0, false
+	}
+	return used, equity, true
+}
+
+// enforceMaxMarginUsage checks the strategy's max_margin_usage limit
+// (CODE ENFORCED, #159): before opening a position, the projected account
+// margin usage after the order — (current used margin + the new position's
+// initial margin) / account equity — must not exceed the limit. The new
+// position's initial margin is positionSizeUSD / leverage, the same
+// derivation the open path's affordability check uses. A configured value
+// of 0 or negative disables the gate. The gate fails closed: when the
+// account figures cannot be obtained it rejects with
+// margin_usage_data_unavailable instead of silently skipping the check.
+// It is only called from the open executors; closes, stop-loss and
+// take-profit paths never consult it.
+// pendingConditionalInitialMarginLocked sums initial margin (PositionSizeUSD /
+// Leverage) reserved by currently pending conditional entries (U11 F10).
+// Caller must hold at.conditional.mu.
+func (at *AutoTrader) pendingConditionalInitialMarginLocked() float64 {
+	total := 0.0
+	for _, p := range at.conditional.pending {
+		if p == nil {
+			continue
+		}
+		if p.Decision.PositionSizeUSD > 0 && p.Decision.Leverage > 0 {
+			total += p.Decision.PositionSizeUSD / float64(p.Decision.Leverage)
+		}
+	}
+	return total
+}
+
+func (at *AutoTrader) pendingConditionalInitialMargin() float64 {
+	at.conditional.mu.Lock()
+	defer at.conditional.mu.Unlock()
+	return at.pendingConditionalInitialMarginLocked()
+}
+
+// applyConditionalRegistrationEffectiveSizing applies the exact same Stage-C
+// sizing reductions and exchange leverage cap that the market open path applies
+// before enforceMaxMarginUsage (U11c N1), so registration-time max_margin_usage
+// checks and stored pending margin (p.Decision.PositionSizeUSD / Leverage)
+// reflect the effective figures the market path will actually execute at fire.
+func (at *AutoTrader) applyConditionalRegistrationEffectiveSizing(candidate *kernel.CandidateCoin, decision *kernel.Decision, balance map[string]interface{}, trigger float64, side string) error {
+	if decision == nil {
+		return nil
+	}
+	// 1. Stage-C guard reductions (same helpers as evaluateHunterV7ExecutionGuardAtPrice).
+	applyHunterV7RiskSizingPolicy(candidate, decision)
+	at.capHunterV7LowLiquidityPosition(decision, candidate)
+
+	// 2. Account-equity position value ratio cap (same derivation as executeOpen*WithRecord).
+	var availableBalance float64
+	var hasAvail bool
+	var equity float64
+	if balance != nil {
+		availableBalance, hasAvail = balance["availableBalance"].(float64)
+		if eq, ok := balance["totalEquity"].(float64); ok && eq > 0 {
+			equity = eq
+		} else if eq, ok := balance["totalWalletBalance"].(float64); ok && eq > 0 {
+			equity = eq
+		} else if hasAvail && availableBalance > 0 {
+			equity = availableBalance
+		}
+	}
+	if equity > 0 {
+		if adjustedSize, wasCapped := at.enforcePositionValueRatio(decision.PositionSizeUSD, equity, decision.Symbol); wasCapped {
+			decision.PositionSizeUSD = adjustedSize
+		}
+	}
+
+	// 3. Exchange leverage cap (same helper as executeOpen*WithRecord).
+	decision.Leverage = at.resolveEffectiveLeverage(decision.Symbol, decision.Leverage)
+
+	// 4. Affordability auto-reduction (same formula as executeOpen*WithRecord).
+	if hasAvail && decision.Leverage > 0 {
+		marginFactor := 1.01/float64(decision.Leverage) + 0.001
+		maxAffordablePositionSize := availableBalance / marginFactor
+		if maxAffordablePositionSize < 0 {
+			maxAffordablePositionSize = 0
+		}
+		if decision.PositionSizeUSD > maxAffordablePositionSize {
+			adjustedSize := maxAffordablePositionSize * 0.98
+			logger.Infof("  ⚠️ [HUNTER V7 CONDITIONAL] Position size %.2f exceeds max affordable %.2f, auto-reducing to %.2f",
+				decision.PositionSizeUSD, maxAffordablePositionSize, adjustedSize)
+			decision.PositionSizeUSD = adjustedSize
+		}
+	}
+
+	// 5. Single-trade loss limit at trigger price (same helper as executeOpen*WithRecord).
+	if equity > 0 && trigger > 0 {
+		if adjustedSize, wasCapped, err := at.enforceSingleTradeLossLimit(decision, trigger, equity, side); err != nil {
+			return err
+		} else if wasCapped {
+			decision.PositionSizeUSD = adjustedSize
+		}
+	}
+	return nil
+}
+
+// enforceConditionalRegistrationMarginUsage applies the max_margin_usage gate
+// during pending conditional entry registration, accounting for all existing
+// pending entries' initial margin (U11 F10). Fails closed when figures are
+// unavailable — never silently skips.
+func (at *AutoTrader) enforceConditionalRegistrationMarginUsage(balance map[string]interface{}, pendingMargin, positionSizeUSD float64, leverage int) error {
+	return at.enforceMaxMarginUsageWithPendingMargin(balance, pendingMargin, positionSizeUSD, leverage)
+}
+
+// enforceMaxMarginUsage checks the strategy's max_margin_usage limit
+// against account-level margin plus any pending conditional entries' reserved
+// initial margin: (usedMargin + pendingMargin + positionSizeUSD/leverage) /
+// equity <= maxMarginUsage. It shares the exact balance-field and
+// used-margin derivation the open path's affordability check uses. A
+// configured value of 0 or negative disables the gate. The gate fails closed:
+// when the account figures cannot be obtained it rejects with
+// margin_usage_data_unavailable instead of silently skipping the check.
+// It is only called from the open executors; closes, stop-loss and
+// take-profit paths never consult it.
+func (at *AutoTrader) enforceMaxMarginUsage(balance map[string]interface{}, positionSizeUSD float64, leverage int) error {
+	return at.enforceMaxMarginUsageWithPendingMargin(balance, at.pendingConditionalInitialMargin(), positionSizeUSD, leverage)
+}
+
+func (at *AutoTrader) enforceMaxMarginUsageWithPendingMargin(balance map[string]interface{}, pendingMargin, positionSizeUSD float64, leverage int) error {
+	if at.config.StrategyConfig == nil {
+		return nil
+	}
+
+	maxMarginUsage := at.resolved().MaxMarginUsage
+	if maxMarginUsage <= 0 {
+		return nil // 0 or negative disables the gate
+	}
+
+	if leverage <= 0 || positionSizeUSD < 0 {
+		return fmt.Errorf("❌ [RISK CONTROL] %s: cannot compute the new position's initial margin (size %.2f USD, leverage %d)",
+			marginUsageDataUnavailableCode, positionSizeUSD, leverage)
+	}
+
+	usedMargin, equity, ok := accountMarginFigures(balance)
+	if !ok {
+		return fmt.Errorf("❌ [RISK CONTROL] %s: account margin/equity figures unavailable, blocking open (fail closed)",
+			marginUsageDataUnavailableCode)
+	}
+	if pendingMargin < 0 {
+		pendingMargin = 0
+	}
+
+	newInitialMargin := positionSizeUSD / float64(leverage)
+	projectedUsage := (usedMargin + pendingMargin + newInitialMargin) / equity
+	if projectedUsage > maxMarginUsage {
+		if pendingMargin > 0 {
+			return fmt.Errorf("❌ [RISK CONTROL] %s: projected margin usage %.1f%% (used %.2f + pending %.2f + new initial margin %.2f) / equity %.2f exceeds max_margin_usage %.1f%%",
+				marginUsageExceededCode, projectedUsage*100, usedMargin, pendingMargin, newInitialMargin, equity, maxMarginUsage*100)
+		}
+		return fmt.Errorf("❌ [RISK CONTROL] %s: projected margin usage %.1f%% (used %.2f + new initial margin %.2f) / equity %.2f exceeds max_margin_usage %.1f%%",
+			marginUsageExceededCode, projectedUsage*100, usedMargin, newInitialMargin, equity, maxMarginUsage*100)
 	}
 	return nil
 }
@@ -921,26 +1015,44 @@ func (at *AutoTrader) maxEntryPriceDeviationPct() float64 {
 	if at == nil || at.config.StrategyConfig == nil {
 		return 0
 	}
-	if pct := at.config.StrategyConfig.RiskControl.MaxEntryPriceDeviationPct; pct > 0 {
-		return pct
+	return at.resolved().MaxEntryDriftPct // #95 (hunter_v7 default 0.5)
+}
+
+// decisionMaxEntryPriceDeviationPct is the U9 per-class drift limit for one
+// decision: the selected candidate's class-profile value when the kernel
+// hydrated one (Decision.HunterV7MaxDriftPct), else the strategy limit.
+func (at *AutoTrader) decisionMaxEntryPriceDeviationPct(decision *kernel.Decision) float64 {
+	if decision != nil && decision.HunterV7MaxDriftPct > 0 {
+		return decision.HunterV7MaxDriftPct
 	}
-	if at.isHunterV7Strategy() {
-		return 0.5
+	return at.maxEntryPriceDeviationPct()
+}
+
+// decisionDriftReferencePrice is the price the entry drift of one decision
+// is measured from (U9): the signal's trigger price when its class profile
+// selects "trigger" and the candidate carries one, else fallback (the
+// decision price, the owner default).
+func decisionDriftReferencePrice(decision *kernel.Decision, fallback float64) float64 {
+	if decision != nil && decision.HunterV7DriftReference == store.V7DriftReferenceTrigger && decision.HunterV7TriggerPrice > 0 {
+		return decision.HunterV7TriggerPrice
 	}
-	return 0
+	return fallback
+}
+
+// microPriceConsistencyMaxPct is the micro-refresh price consistency bound
+// (U9, was the 0.45 literal).
+func (at *AutoTrader) microPriceConsistencyMaxPct() float64 {
+	if at == nil || at.config.StrategyConfig == nil {
+		return store.DefaultMicroPriceConsistencyMaxPct
+	}
+	return at.config.StrategyConfig.RiskControl.EffectiveMicroPriceConsistencyMaxPct()
 }
 
 func (at *AutoTrader) maxSingleTradeLossPct() float64 {
 	if at == nil || at.config.StrategyConfig == nil {
 		return 0
 	}
-	if pct := at.config.StrategyConfig.RiskControl.MaxSingleTradeLossPct; pct > 0 {
-		return pct
-	}
-	if at.isHunterV7Strategy() {
-		return 8.0
-	}
-	return 0
+	return at.resolved().MaxSingleTradeLossPct // #95 (hunter_v7 default 8.0)
 }
 
 func (at *AutoTrader) maxTakeProfitPriceMovePct() float64 {
@@ -955,7 +1067,7 @@ func (at *AutoTrader) maxTakeProfitPriceMovePct() float64 {
 		return pct
 	}
 	if at.isHunterV7Strategy() {
-		pct := 3.0
+		pct := at.resolved().MaxTakeProfitMovePct // #95 (default 3.0)
 		if riskControl.MinRiskRewardRatio > 0 || riskControl.MinStopLossPriceMovePct > 0 || riskControl.MaxEntryPriceDeviationPct > 0 {
 			pct = at.ensureHunterV7FeasibleTakeProfitCap(pct)
 		}
@@ -991,31 +1103,83 @@ func (at *AutoTrader) minStopLossPriceMovePct() float64 {
 	return 0
 }
 
-func (at *AutoTrader) capTakeProfitToTP1(decision *kernel.Decision, currentPrice float64, side string) bool {
-	maxMovePct := at.maxTakeProfitPriceMovePct()
-	if decision == nil || maxMovePct <= 0 || currentPrice <= 0 || decision.TakeProfit <= 0 {
-		return false
+// decisionMinStopLossPriceMovePct is the executor's minimum stop distance
+// for one decision: the selected candidate's own floor when the kernel
+// hydrated one (Task-2 candidates, U4/P2b: Decision.HunterV7MinStopPct, from
+// the same RiskControlConfig.EffectiveT2MinStopLossPriceMovePct the assembly
+// check used), else the strategy floor as before.
+func (at *AutoTrader) decisionMinStopLossPriceMovePct(decision *kernel.Decision) float64 {
+	if decision != nil && decision.HunterV7MinStopPct > 0 {
+		return decision.HunterV7MinStopPct
+	}
+	return at.minStopLossPriceMovePct()
+}
+
+// decisionMaxTakeProfitPriceMovePct is the executor's TP1 distance cap for
+// one decision: the selected candidate's class-profile cap when the kernel
+// hydrated one (U6: Decision.HunterV7MaxTPPct, already feasibility-raised),
+// else the strategy cap as before.
+func (at *AutoTrader) decisionMaxTakeProfitPriceMovePct(decision *kernel.Decision) float64 {
+	if decision != nil && decision.HunterV7MaxTPPct > 0 {
+		return decision.HunterV7MaxTPPct
+	}
+	return at.maxTakeProfitPriceMovePct()
+}
+
+// capTakeProfitToTP1 bounds the take-profit to the configured max price move
+// from the entry. In geometry_repair=reject it never rewrites the TP: a TP
+// beyond the cap rejects the open instead (#92 / AUD-C2).
+//
+// U27: a hydrated failed-swing level cap (Decision.HunterV7TPLevelCap)
+// bounds the TP independently of the distance cap: for extension-tagged
+// candidates the TP may not be priced through a swing level the market
+// already tested and rejected. Same repair/reject contract.
+func (at *AutoTrader) capTakeProfitToTP1(decision *kernel.Decision, currentPrice float64, side string) (bool, error) {
+	if decision == nil || currentPrice <= 0 || decision.TakeProfit <= 0 {
+		return false, nil
+	}
+	wasCapped := false
+	if decision.HunterV7TPLevelCap > 0 {
+		levelCap := decision.HunterV7TPLevelCap
+		beyond := (side == "long" && decision.TakeProfit > levelCap) ||
+			(side == "short" && decision.TakeProfit < levelCap)
+		if beyond {
+			if at.hunterV7GeometryRejectMode() {
+				return false, fmt.Errorf("❌ [HUNTER V7 CONTRACT] %s %s rejected: take_profit %.8f is beyond the failed-swing level cap %.8f (take_profit_beyond_level_cap)", decision.Symbol, decision.Action, decision.TakeProfit, levelCap)
+			}
+			logger.Infof("  ⚠ [RISK CONTROL] %s take_profit %.8f is beyond the failed-swing level cap %.8f; capping TP1 to the level",
+				decision.Symbol, decision.TakeProfit, levelCap)
+			decision.TakeProfit = levelCap
+			wasCapped = true
+		}
+	}
+	maxMovePct := at.decisionMaxTakeProfitPriceMovePct(decision)
+	if maxMovePct <= 0 {
+		return wasCapped, nil
 	}
 	maxMove := currentPrice * maxMovePct / 100
+	capped := 0.0
 	switch side {
 	case "long":
-		maxTP := currentPrice + maxMove
-		if decision.TakeProfit > maxTP {
-			logger.Infof("  ⚠️ [RISK CONTROL] %s take_profit %.8f is too far from entry %.8f (max %.2f%%); capping TP1 to %.8f",
-				decision.Symbol, decision.TakeProfit, currentPrice, maxMovePct, maxTP)
-			decision.TakeProfit = maxTP
-			return true
+		if maxTP := currentPrice + maxMove; decision.TakeProfit > maxTP {
+			capped = maxTP
 		}
 	case "short":
-		minTP := currentPrice - maxMove
-		if decision.TakeProfit < minTP {
-			logger.Infof("  ⚠️ [RISK CONTROL] %s take_profit %.8f is too far from entry %.8f (max %.2f%%); capping TP1 to %.8f",
-				decision.Symbol, decision.TakeProfit, currentPrice, maxMovePct, minTP)
-			decision.TakeProfit = minTP
-			return true
+		if minTP := currentPrice - maxMove; decision.TakeProfit < minTP {
+			capped = minTP
 		}
 	}
-	return false
+	if capped <= 0 {
+		return wasCapped, nil
+	}
+	if at.hunterV7GeometryRejectMode() {
+		return false, fmt.Errorf("❌ [HUNTER V7 CONTRACT] %s %s rejected: take_profit %.8f is more than %.2f%% from entry %.8f (cap %.8f); geometry_repair=reject does not rewrite it (take_profit_beyond_cap)",
+			decision.Symbol, decision.Action, decision.TakeProfit, maxMovePct, currentPrice, capped)
+	}
+	logger.Infof("  ⚠ [RISK CONTROL] %s take_profit %.8f is too far from entry %.8f (max %.2f%%); capping TP1 to %.8f",
+		decision.Symbol, decision.TakeProfit, currentPrice, maxMovePct, capped)
+	decision.TakeProfit = capped
+	return true, nil
 }
 
 func (at *AutoTrader) enforceSingleTradeLossLimit(decision *kernel.Decision, currentPrice, equity float64, side string) (float64, bool, error) {
@@ -1053,8 +1217,67 @@ func (at *AutoTrader) enforceSingleTradeLossLimit(decision *kernel.Decision, cur
 	return maxPositionSize, true, nil
 }
 
+// recheckRiskAfterPreflight re-runs the price- and stop-dependent open
+// checks on the post-preflight state (#129 / Audit R2 H4):
+// refreshHunterV7OpenPreflight re-reads the executable price (up to the
+// drift limit) and repairHunterV7OpenDecision may widen the stop, so the
+// single-trade loss limit sized before the refresh no longer holds. The
+// loss limit is applied again at finalPrice with the repaired stop (it may
+// only shrink the position), then the minimum size and validateOpenDecision.
+// It returns the position size to open; any failure blocks the open with
+// the blocked reason post_preflight_risk_recheck.
+func (at *AutoTrader) recheckRiskAfterPreflight(decision *kernel.Decision, finalPrice, equity float64, side string) (size float64, reduced bool, err error) {
+	block := func(e error) error {
+		return fmt.Errorf("❌ [RISK CONTROL] %s %s blocked after the preflight refresh (post_preflight_risk_recheck): %w", decision.Symbol, side, e)
+	}
+	size, reduced, err = at.enforceSingleTradeLossLimit(decision, finalPrice, equity, side)
+	if err != nil {
+		return decision.PositionSizeUSD, false, block(err)
+	}
+	if reduced {
+		decision.PositionSizeUSD = size
+	}
+	if err := at.enforceMinPositionSize(decision.PositionSizeUSD); err != nil {
+		return decision.PositionSizeUSD, reduced, block(err)
+	}
+	if err := at.validateOpenDecision(decision, finalPrice, side); err != nil {
+		return decision.PositionSizeUSD, reduced, block(err)
+	}
+	return decision.PositionSizeUSD, reduced, nil
+}
+
+// hunterV7GeometryRejectMode reports whether the strategy runs the
+// reject-not-repair open contract (RiskControl.GeometryRepair == "reject";
+// F02/F05/F25).
+func (at *AutoTrader) hunterV7GeometryRejectMode() bool {
+	if !at.isHunterV7Strategy() {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(at.config.StrategyConfig.RiskControl.GeometryRepair), "reject")
+}
+
+// enforceHunterV7EntryContract applies the reject-mode drift contract
+// before any sizing or repair: the LLM's `price` is the entry reference
+// and must be present. It is never refreshed afterwards, so the drift
+// checks in validateOpenDecision and the micro refresh measure the
+// executable price against the price the LLM actually chose.
+func (at *AutoTrader) enforceHunterV7EntryContract(decision *kernel.Decision) error {
+	if decision == nil || !at.hunterV7GeometryRejectMode() {
+		return nil
+	}
+	if decision.Price <= 0 {
+		return fmt.Errorf("❌ [HUNTER V7 CONTRACT] %s %s rejected: `price` (entry reference) is required under geometry_repair=reject (entry_price_missing)",
+			decision.Symbol, decision.Action)
+	}
+	return nil
+}
+
 func (at *AutoTrader) repairHunterV7OpenDecision(decision *kernel.Decision, currentPrice float64, side string) bool {
 	if decision == nil || !at.isHunterV7Strategy() || currentPrice <= 0 {
+		return false
+	}
+	if at.hunterV7GeometryRejectMode() {
+		// F05/F25: never rewrite the LLM's price, stop or take-profit.
 		return false
 	}
 	if decision.Action != "open_long" && decision.Action != "open_short" {
@@ -1084,23 +1307,32 @@ func (at *AutoTrader) repairHunterV7DecisionPrice(decision *kernel.Decision, cur
 	}
 	if decision.Price <= 0 {
 		decision.Price = currentPrice
-		logger.Infof("  🛠️ [HUNTER V7 PREFLIGHT] %s missing decision price; using execution price %.8f",
+		// A missing price has no LLM reference; the first execution price
+		// becomes the anchor so later passes cannot drift from it.
+		decision.HunterV7OriginalPrice = currentPrice
+		logger.Infof("  🛠 [HUNTER V7 PREFLIGHT] %s missing decision price; using execution price %.8f",
 			decision.Symbol, currentPrice)
 		return true
 	}
+	// #92 / AUD-C1: drift is always measured from the LLM's original price,
+	// never from a price an earlier pass already re-anchored.
+	if decision.HunterV7OriginalPrice <= 0 {
+		decision.HunterV7OriginalPrice = decision.Price
+	}
+	origin := decision.HunterV7OriginalPrice
 
-	maxDriftPct := at.maxEntryPriceDeviationPct()
+	maxDriftPct := at.decisionMaxEntryPriceDeviationPct(decision)
 	if maxDriftPct <= 0 {
 		return false
 	}
-	deviationPct := math.Abs(currentPrice-decision.Price) / decision.Price * 100
+	deviationPct := math.Abs(currentPrice-origin) / origin * 100
 	if deviationPct <= maxDriftPct {
 		return false
 	}
-	favorableDrift := (side == "long" && currentPrice < decision.Price) || (side == "short" && currentPrice > decision.Price)
+	favorableDrift := (side == "long" && currentPrice < origin) || (side == "short" && currentPrice > origin)
 	if favorableDrift && deviationPct <= 4.0 {
-		logger.Infof("  🛠️ [HUNTER V7 PREFLIGHT] %s favorable entry drift %.3f%% > %.3f%%; refreshing decision price %.8f → %.8f and revalidating live geometry",
-			decision.Symbol, deviationPct, maxDriftPct, decision.Price, currentPrice)
+		logger.Infof("  🛠 [HUNTER V7 PREFLIGHT] %s favorable entry drift %.3f%% from LLM price %.8f > %.3f%%; refreshing decision price %.8f → %.8f and revalidating live geometry",
+			decision.Symbol, deviationPct, origin, maxDriftPct, decision.Price, currentPrice)
 		decision.Price = currentPrice
 		return true
 	}
@@ -1113,8 +1345,8 @@ func (at *AutoTrader) repairHunterV7DecisionPrice(decision *kernel.Decision, cur
 		return false
 	}
 
-	logger.Infof("  🛠️ [HUNTER V7 PREFLIGHT] %s small entry drift %.3f%% > %.3f%% but <= %.3f%% repair band; refreshing decision price %.8f → %.8f",
-		decision.Symbol, deviationPct, maxDriftPct, repairMaxPct, decision.Price, currentPrice)
+	logger.Infof("  🛠 [HUNTER V7 PREFLIGHT] %s small entry drift %.3f%% from LLM price %.8f > %.3f%% but <= %.3f%% repair band; refreshing decision price %.8f → %.8f",
+		decision.Symbol, deviationPct, origin, maxDriftPct, repairMaxPct, decision.Price, currentPrice)
 	decision.Price = currentPrice
 	return true
 }
@@ -1124,7 +1356,7 @@ func (at *AutoTrader) repairHunterV7StopLossDistance(decision *kernel.Decision, 
 		return false
 	}
 	if at.isHunterV7Strategy() && decision.Price > 0 {
-		maxDriftPct := at.maxEntryPriceDeviationPct()
+		maxDriftPct := at.decisionMaxEntryPriceDeviationPct(decision)
 		if maxDriftPct > 0 {
 			deviationPct := math.Abs(currentPrice-decision.Price) / decision.Price * 100
 			favorableDrift := (side == "long" && currentPrice < decision.Price) || (side == "short" && currentPrice > decision.Price)
@@ -1137,10 +1369,15 @@ func (at *AutoTrader) repairHunterV7StopLossDistance(decision *kernel.Decision, 
 			}
 		}
 	}
-	minStopPct := at.minStopLossPriceMovePct()
+	// The edge-miss widening below enforces the decision's own minimum
+	// (T2: U4/P2b). The wide-stop narrowing keeps the strategy floor: it is a
+	// small-account sizing heuristic, not a minimum, and U4 changes only the
+	// minimum (OD-10, O-3).
+	minStopPct := at.decisionMinStopLossPriceMovePct(decision)
 	if minStopPct <= 0 {
 		return false
 	}
+	narrowBasePct := at.minStopLossPriceMovePct()
 
 	var stopMovePct float64
 	switch side {
@@ -1152,8 +1389,8 @@ func (at *AutoTrader) repairHunterV7StopLossDistance(decision *kernel.Decision, 
 		return false
 	}
 	if stopMovePct >= minStopPct {
-		if at.isHunterV7Strategy() && stopMovePct > minStopPct+0.35 && stopMovePct <= 3.20 {
-			targetStopPct := minStopPct + 0.10
+		if at.isHunterV7Strategy() && narrowBasePct > 0 && stopMovePct > narrowBasePct+0.35 && stopMovePct <= 3.20 {
+			targetStopPct := narrowBasePct + 0.10
 			oldStop := decision.StopLoss
 			switch side {
 			case "long":
@@ -1177,7 +1414,7 @@ func (at *AutoTrader) repairHunterV7StopLossDistance(decision *kernel.Decision, 
 	// drift; repair that execution-drift miss while still rejecting broken stops.
 	repairFloorPct := minStopPct - 0.15
 	if at.isHunterV7Strategy() {
-		if maxDriftPct := at.maxEntryPriceDeviationPct(); maxDriftPct > 0 {
+		if maxDriftPct := at.decisionMaxEntryPriceDeviationPct(decision); maxDriftPct > 0 {
 			repairFloorPct = math.Min(repairFloorPct, minStopPct-maxDriftPct-0.10)
 		}
 		if stopMovePct >= 0.75 {
@@ -1204,14 +1441,44 @@ func (at *AutoTrader) repairHunterV7StopLossDistance(decision *kernel.Decision, 
 	return true
 }
 
+// decisionMinRiskRewardRatio is the executor's RR floor for one decision:
+// the selected candidate's own floor when the kernel hydrated one (Task-2
+// candidates, U2/P2a: Decision.HunterV7MinRR, from the same
+// RiskControlConfig.EffectiveT2MinRiskRewardRatio the validator used), else
+// the strategy's MinRiskRewardRatio as before.
+func (at *AutoTrader) decisionMinRiskRewardRatio(decision *kernel.Decision) float64 {
+	if decision != nil && decision.HunterV7MinRR > 0 {
+		return decision.HunterV7MinRR
+	}
+	if at == nil || at.config.StrategyConfig == nil {
+		return 0
+	}
+	// #95: unset resolves to store.DefaultMinRiskRewardRatio (1.2).
+	return at.resolved().MinRR
+}
+
+// hunterV7FeeNetCostPct is the strategy's effective OD-2 round-trip
+// cost (fraction of the entry price) for fee-net RR at the executor
+// (U22). It resolves exactly like the outcome tracker's setup
+// (auto_trader.go): store.EffectiveV7OutcomeTags over
+// CoinSource.Hunter.V7OutcomeTags, so an unset fee_net_cost_pct falls
+// back to store.DefaultV7FeeNetCostPct.
+func (at *AutoTrader) hunterV7FeeNetCostPct() float64 {
+	if at == nil || at.config.StrategyConfig == nil {
+		return store.DefaultV7FeeNetCostPct
+	}
+	var tags *store.V7OutcomeTagConfig
+	if hunter := at.config.StrategyConfig.CoinSource.Hunter; hunter != nil {
+		tags = hunter.V7OutcomeTags
+	}
+	return store.EffectiveV7OutcomeTags(tags).FeeNetCostPct
+}
+
 func (at *AutoTrader) repairHunterV7RiskReward(decision *kernel.Decision, currentPrice float64, side string) bool {
 	if decision == nil || currentPrice <= 0 || decision.StopLoss <= 0 || decision.TakeProfit <= 0 {
 		return false
 	}
-	minRR := 0.0
-	if at.config.StrategyConfig != nil {
-		minRR = at.config.StrategyConfig.RiskControl.MinRiskRewardRatio
-	}
+	minRR := at.decisionMinRiskRewardRatio(decision)
 	if minRR <= 0 {
 		return false
 	}
@@ -1231,13 +1498,20 @@ func (at *AutoTrader) repairHunterV7RiskReward(decision *kernel.Decision, curren
 	if riskDistance <= 0 || rewardDistance <= 0 {
 		return false
 	}
-	ratio := rewardDistance / riskDistance
+	// U22: the executor's RR check is fee-net, under the same OD-2
+	// convention as the kernel gate and the outcome tracker
+	// (store.V7FeeNetRRAtTP1): the round-trip cost is deducted from the
+	// reward distance and added to the risk distance.
+	fee := currentPrice * at.hunterV7FeeNetCostPct()
+	ratio := (rewardDistance - fee) / (riskDistance + fee)
 	if ratio >= minRR {
 		return false
 	}
 
-	requiredReward := riskDistance * (minRR + 0.03)
-	maxMovePct := at.maxTakeProfitPriceMovePct()
+	// The reward distance whose fee-net RR reaches the floor (+ buffer):
+	// (R - fee) / (risk + fee) = minRR + 0.03.
+	requiredReward := (minRR+0.03)*(riskDistance+fee) + fee
+	maxMovePct := at.decisionMaxTakeProfitPriceMovePct(decision)
 	maxReward := math.Inf(1)
 	if maxMovePct > 0 {
 		maxReward = currentPrice * maxMovePct / 100
@@ -1253,7 +1527,7 @@ func (at *AutoTrader) repairHunterV7RiskReward(decision *kernel.Decision, curren
 	case "short":
 		decision.TakeProfit = currentPrice - requiredReward
 	}
-	logger.Infof("  🛠️ [HUNTER V7 PREFLIGHT] %s RR %.2f < %.2f; adjusting take_profit %.8f → %.8f",
+	logger.Infof("  🛠️ [HUNTER V7 PREFLIGHT] %s fee-net RR %.2f < %.2f; adjusting take_profit %.8f → %.8f",
 		decision.Symbol, ratio, minRR, oldTP, decision.TakeProfit)
 	return true
 }
@@ -1262,8 +1536,15 @@ func (at *AutoTrader) refreshHunterV7OpenPreflight(ctx *kernel.Context, decision
 	if decision == nil || !at.isHunterV7Strategy() || (decision.Action != "open_long" && decision.Action != "open_short") {
 		return currentPrice, false, nil
 	}
-	finalPrice := at.resolveOpenExecutionPrice(decision.Symbol, side, currentPrice)
-	if finalPrice <= 0 {
+	var finalPrice float64
+	if at.trader != nil {
+		live, ok := at.freshOpenExecutionPrice(decision.Symbol, side)
+		if !ok || !hunterV7FinitePositiveFloat(live) {
+			return currentPrice, false, fmt.Errorf("❌ [HUNTER V7 LIVE TIMING] %s %s blocked (%s): fresh live orderbook/ticker quote unavailable during open preflight",
+				decision.Symbol, decision.Action, store.V7BlockedReasonLivePriceTimingStale)
+		}
+		finalPrice = live
+	} else {
 		finalPrice = currentPrice
 	}
 	evidence, err := at.collectHunterV7RefreshEvidence(ctx, decision, side, finalPrice, decisionPriceBeforeRepair)
@@ -1272,7 +1553,10 @@ func (at *AutoTrader) refreshHunterV7OpenPreflight(ctx *kernel.Context, decision
 	}
 	evidence.applyTo(hunterV7CandidateForDecision(ctx, decision))
 
-	tpWasCapped := at.capTakeProfitToTP1(decision, finalPrice, side)
+	tpWasCapped, err := at.capTakeProfitToTP1(decision, finalPrice, side)
+	if err != nil {
+		return finalPrice, false, err
+	}
 	at.repairHunterV7OpenDecision(decision, finalPrice, side)
 	if err := at.validateOpenDecision(decision, finalPrice, side); err != nil {
 		return finalPrice, tpWasCapped, err
@@ -1347,10 +1631,14 @@ func (at *AutoTrader) verifyHunterV7MicroRefresh(ctx *kernel.Context, decision *
 	if referencePrice <= 0 {
 		referencePrice = decision.Price
 	}
+	referencePrice = decisionDriftReferencePrice(decision, referencePrice)
+	consistencyMax := at.microPriceConsistencyMaxPct()
 	if referencePrice > 0 {
 		driftPct := math.Abs(book.ExecutablePrice-referencePrice) / referencePrice * 100
-		maxDrift := hunterV7MicroRefreshMaxDriftPct
-		if cfgDrift := at.maxEntryPriceDeviationPct(); cfgDrift > 0 && cfgDrift < maxDrift {
+		// U9: the per-class drift limit, capped by the consistency bound (the
+		// pre-U9 rule min(strategy drift, 0.45) at defaults).
+		maxDrift := consistencyMax
+		if cfgDrift := at.decisionMaxEntryPriceDeviationPct(decision); cfgDrift > 0 && cfgDrift < maxDrift {
 			maxDrift = cfgDrift
 		}
 		if needsFreshBook && driftPct > maxDrift {
@@ -1360,7 +1648,7 @@ func (at *AutoTrader) verifyHunterV7MicroRefresh(ctx *kernel.Context, decision *
 	}
 	if livePrice > 0 {
 		bookDriftPct := math.Abs(book.ExecutablePrice-livePrice) / livePrice * 100
-		if bookDriftPct > hunterV7MicroRefreshMaxDriftPct {
+		if bookDriftPct > consistencyMax {
 			return false, fmt.Errorf("❌ [HUNTER V7 MICRO] %s %s blocked: orderbook executable %.8f diverges from live price %.8f by %.3f%% (micro_price_mismatch)",
 				candidate.V7SetupType, decision.Symbol, book.ExecutablePrice, livePrice, bookDriftPct)
 		}
@@ -1391,7 +1679,7 @@ func (at *AutoTrader) verifyHunterV7RESTMicroRefresh(ctx *kernel.Context, decisi
 		return false, fmt.Errorf("❌ [HUNTER V7 REST] %s %s blocked: symbol REST micro-refresh failed before open: %v",
 			candidate.V7SetupType, decision.Symbol, err)
 	}
-	if err := hunterV7ValidateRESTSnapshot(candidate, decision, side, livePrice, refreshed); err != nil {
+	if err := hunterV7ValidateRESTSnapshot(candidate, decision, side, livePrice, refreshed, at.microPriceConsistencyMaxPct()); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -1407,7 +1695,7 @@ func hunterV7NeedsFreshRESTRefresh(candidate *kernel.CandidateCoin) bool {
 		containsStringValue(candidate.V7RiskTags, "short_covering_not_new_long_build")
 }
 
-func hunterV7ValidateRESTSnapshot(candidate *kernel.CandidateCoin, decision *kernel.Decision, side string, livePrice float64, ss *datafetch.SymbolSnapshot) error {
+func hunterV7ValidateRESTSnapshot(candidate *kernel.CandidateCoin, decision *kernel.Decision, side string, livePrice float64, ss *datafetch.SymbolSnapshot, consistencyMax float64) error {
 	if candidate == nil || decision == nil || ss == nil {
 		return fmt.Errorf("❌ [HUNTER V7 REST] %s blocked: missing refreshed symbol snapshot (fresh_rest_missing)", decision.Symbol)
 	}
@@ -1421,7 +1709,7 @@ func hunterV7ValidateRESTSnapshot(candidate *kernel.CandidateCoin, decision *ker
 	}
 	if restPrice > 0 && livePrice > 0 {
 		driftPct := math.Abs(restPrice-livePrice) / livePrice * 100
-		if driftPct > hunterV7MicroRefreshMaxDriftPct {
+		if driftPct > consistencyMax {
 			return fmt.Errorf("❌ [HUNTER V7 REST] %s %s blocked: REST price %.8f diverges from executable/live price %.8f by %.3f%% (rest_price_mismatch)",
 				candidate.V7SetupType, decision.Symbol, restPrice, livePrice, driftPct)
 		}
@@ -1586,6 +1874,33 @@ func (at *AutoTrader) validateHunterV7LiveOpenGuard(ctx *kernel.Context, decisio
 	if err := validateHunterV7DecisionReasoningDirection(decision); err != nil {
 		return err
 	}
+	// U10b Fix 3 / U10c Fix A: re-check the effective entry zone against the
+	// live execution price (orderbook finalPrice) so execution drift cannot
+	// stack beyond the tolerance band. Runs after validateOpenDecision so
+	// existing drift-cap error precedence is preserved.
+	if err := validateHunterV7EntryZone(candidate, decision, livePrice); err != nil {
+		return err
+	}
+	// For non-conditional opens whose RequiredConfirms omit live_price_in_entry_zone
+	// (e.g. V7EntryFastConfirm setups: breakdown_momentum_short, long_squeeze_short,
+	// mms_squeeze_engine_long), validateHunterV7EntryZone is a no-op; enforce the
+	// setup guard's MinZonePosShort / MaxZonePosLong when livePrice exits the raw
+	// entry zone and is outside the breakout band.
+	if !candidate.V7ConditionalEntry && livePrice > 0 && !kernel.HunterV7CandidateInBreakoutBand(*candidate, livePrice) {
+		if rawPos, ok := local.V7ZonePositionPct(candidate.V7EntryZone, livePrice); ok && (rawPos < 0 || rawPos > 100) {
+			if guard := at.setupGuardForSetup(candidate.V7SetupType); guard != nil {
+				if err := at.validateHunterV7SetupZonePosGuard(candidate, decision, guard, livePrice); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	// U15 Spec #4: fire-time consistency close-out across market and conditional
+	// fire paths on the live orderbook quote (tighter invalidation + U10 band
+	// for non-pullback opens without a setup zone_pos guard).
+	if err := validateHunterV7FireTimeLivePriceTiming(candidate, decision, side, livePrice); err != nil {
+		return err
+	}
 	if err := validateHunterV7WhaleFlowGuard(candidate, decision, livePrice); err != nil {
 		return err
 	}
@@ -1600,11 +1915,11 @@ func (at *AutoTrader) validateHunterV7LiveOpenGuard(ctx *kernel.Context, decisio
 		}
 	}
 	if candidate.V7Readiness != nil && candidate.V7Readiness.EntryZonePos > 80 {
-		return fmt.Errorf("❌ [HUNTER V7 GUARD] range_expansion_event %s SHORT blocked: entry_zone_position %.1f%% exceeds 80%% late-short limit (rebound_risk_wait)",
+		return fmt.Errorf("❌ [HUNTER V7 GUARD] range_expansion_event %s SHORT blocked: entry_zone_position %.1f%% exceeds 80%% rebound-risk limit: price has rebounded into the zone top (rebound_risk_wait)",
 			decision.Symbol, candidate.V7Readiness.EntryZonePos)
 	}
 	if candidate.V7ConfirmSummary != nil && candidate.V7ConfirmSummary.EntryZonePosition > 80 {
-		return fmt.Errorf("❌ [HUNTER V7 GUARD] range_expansion_event %s SHORT blocked: confirmation entry_zone_position %.1f%% exceeds 80%% late-short limit (rebound_risk_wait)",
+		return fmt.Errorf("❌ [HUNTER V7 GUARD] range_expansion_event %s SHORT blocked: confirmation entry_zone_position %.1f%% exceeds 80%% rebound-risk limit: price has rebounded into the zone top (rebound_risk_wait)",
 			decision.Symbol, candidate.V7ConfirmSummary.EntryZonePosition)
 	}
 	if tf, ok := hunterV7CandidateExecutionTimeframe(candidate, "15m"); ok && tf.HasEMA20 && tf.CloseVsEMA20Pct <= -10 {
@@ -1648,34 +1963,91 @@ func validateHunterV7DecisionReasoningDirection(decision *kernel.Decision) error
 	return nil
 }
 
+type hunterV7GuardOutcome struct {
+	Err                      error
+	Candidate                *kernel.CandidateCoin
+	SoleClosedBarConfirmCode string
+	BlockedReasonCode        string
+}
+
+func (at *AutoTrader) recordV7RegimeVeto(ctx *kernel.Context, candidate *kernel.CandidateCoin, decision *kernel.Decision, stage string, ts time.Time) {
+	if at == nil || at.store == nil || at.store.HunterV7Signal() == nil || candidate == nil {
+		return
+	}
+	cycleNum := at.cycleNumber
+	if cycleNum <= 0 && ctx != nil && ctx.CallCount > 0 {
+		cycleNum = ctx.CallCount
+	}
+	action := ""
+	if decision != nil {
+		action = decision.Action
+	}
+	rec := kernel.BuildHunterV7RegimeVetoRecord(*candidate, at.conditionalEntryEnabled(), stage, action, cycleNum, ts)
+	if err := at.store.HunterV7Signal().CreateRegimeVetoVerdict(&rec); err != nil {
+		logger.Warnf("⚠️ [%s] Failed to persist V7 regime veto verdict (%s %s %s): %v", at.name, rec.Symbol, rec.Stage, rec.Reason, err)
+	}
+}
+
 func (at *AutoTrader) validateHunterV7ExecutionGuard(ctx *kernel.Context, decision *kernel.Decision) error {
+	return at.evaluateHunterV7ExecutionGuard(ctx, decision).Err
+}
+
+// validateHunterV7ExecutionGuardAtFirePrice runs the execution guard on the U9
+// conditional-fire path using the fire-time symbol price (when > 0) for live
+// entry-zone and confirmation checks rather than the stale t0 decision.Price
+// (U10b Fix 3). Marks fromConditionalFire=true so U13's direct-market-open
+// counter-trend veto does not block conditional entries that legitimately fire
+// on their trigger.
+func (at *AutoTrader) validateHunterV7ExecutionGuardAtFirePrice(ctx *kernel.Context, decision *kernel.Decision, firePrice float64) error {
+	return at.evaluateHunterV7ExecutionGuardInternal(ctx, decision, firePrice, true).Err
+}
+
+func (at *AutoTrader) evaluateHunterV7ExecutionGuard(ctx *kernel.Context, decision *kernel.Decision) hunterV7GuardOutcome {
+	return at.evaluateHunterV7ExecutionGuardInternal(ctx, decision, 0, false)
+}
+
+func (at *AutoTrader) evaluateHunterV7ExecutionGuardAtPrice(ctx *kernel.Context, decision *kernel.Decision, firePrice float64) hunterV7GuardOutcome {
+	return at.evaluateHunterV7ExecutionGuardInternal(ctx, decision, firePrice, firePrice > 0)
+}
+
+func (at *AutoTrader) evaluateHunterV7ExecutionGuardInternal(ctx *kernel.Context, decision *kernel.Decision, firePrice float64, fromConditionalFire bool) hunterV7GuardOutcome {
 	if ctx == nil || decision == nil || !at.isHunterV7Strategy() {
-		return nil
+		return hunterV7GuardOutcome{}
 	}
 	if decision.Action != "open_short" && decision.Action != "open_long" {
-		return nil
+		return hunterV7GuardOutcome{}
 	}
 
 	if decision.Action == "open_short" && hunterV7MMSSqueezeShortBanActive(ctx, decision.Symbol) {
-		return fmt.Errorf("❌ [HUNTER V7 GUARD] %s SHORT blocked: MMS squeeze-engine short ban active", decision.Symbol)
+		return hunterV7GuardOutcome{Err: fmt.Errorf("❌ [HUNTER V7 GUARD] %s SHORT blocked: MMS squeeze-engine short ban active", decision.Symbol)}
 	}
 
+	// F01 (candidate-set enforcement, design after Nofx
+	// trader/auto_trader_loop.go::filterDecisionsToStrategyUniverse, exact-match
+	// only): a Hunter v7 open must target a symbol/direction the funnel produced
+	// this cycle. Previously a missing candidate with an empty signal id passed.
 	candidate := hunterV7CandidateForDecision(ctx, decision)
 	if candidate == nil {
 		if strings.TrimSpace(decision.SelectedHunterV7SignalID) != "" {
-			return fmt.Errorf("❌ [HUNTER V7 GUARD] %s blocked: selected_hunter_v7_signal_id %q does not match any current candidate (signal_contract_mismatch)",
-				decision.Symbol, decision.SelectedHunterV7SignalID)
+			return hunterV7GuardOutcome{Err: fmt.Errorf("❌ [HUNTER V7 GUARD] %s blocked: selected_hunter_v7_signal_id %q does not match any current candidate (signal_contract_mismatch)",
+				decision.Symbol, decision.SelectedHunterV7SignalID)}
 		}
-		return nil
+		return hunterV7GuardOutcome{Err: fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: symbol/direction is not in this cycle's candidate set (outside_candidate_set)",
+			decision.Symbol, decision.Action)}
+	}
+	if !strings.EqualFold(market.Normalize(candidate.Symbol), market.Normalize(decision.Symbol)) {
+		return hunterV7GuardOutcome{Err: fmt.Errorf("❌ [HUNTER V7 GUARD] %s blocked: selected_hunter_v7_signal_id %q belongs to %s (signal_contract_mismatch)",
+			decision.Symbol, decision.SelectedHunterV7SignalID, candidate.Symbol), Candidate: candidate}
 	}
 	if candidate.V7SetupType == "" {
-		return nil
+		return hunterV7GuardOutcome{Err: fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: candidate carries no Hunter v7 setup (outside_candidate_set)",
+			decision.Symbol, decision.Action), Candidate: candidate}
 	}
 
 	// Stage A (pure eligibility): tier gate, tag action gate, signal contract.
 	if strings.EqualFold(candidate.V7ExecutionTier, "WATCH") || strings.EqualFold(candidate.V7ExecutionTier, "REJECTED") {
-		return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: execution_tier=%s (%s)",
-			candidate.V7SetupType, decision.Symbol, candidate.V7ExecutionTier, candidate.V7TierReason)
+		return hunterV7GuardOutcome{Err: fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: execution_tier=%s (%s)",
+			candidate.V7SetupType, decision.Symbol, candidate.V7ExecutionTier, candidate.V7TierReason), Candidate: candidate}
 	}
 	for _, tag := range candidate.V7RiskTags {
 		action, ok := local.HunterV7TagLLMAction(tag)
@@ -1683,49 +2055,152 @@ func (at *AutoTrader) validateHunterV7ExecutionGuard(ctx *kernel.Context, decisi
 			continue
 		}
 		if action == local.V7TagActionWaitOnly || action == local.V7TagActionRejectOnly {
-			return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: risk tag %s is %s",
-				candidate.V7SetupType, decision.Symbol, tag, action)
+			return hunterV7GuardOutcome{Err: fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: risk tag %s is %s",
+				candidate.V7SetupType, decision.Symbol, tag, action), Candidate: candidate}
+		}
+	}
+
+	// #122 (#111 Q2): the HTF direction gate, checked on the candidate
+	// itself (the kernel validator checks the hydrated copy; this is the
+	// execution-side backstop with the same family table and floor).
+	switch kernel.HunterV7HTFGate(*candidate) {
+	case store.V7HTFFamilyTrend:
+		return hunterV7GuardOutcome{Err: fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: trend-family setup against the candidate's 1h/4h direction (htf_against_trend_family)",
+			candidate.V7SetupType, decision.Symbol), Candidate: candidate}
+	case store.V7HTFFamilyCounterTrend:
+		if decision.Confidence < store.V7CounterTrendMinConfidence {
+			return hunterV7GuardOutcome{Err: fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: confidence %d below the counter-trend floor %d against the candidate's 1h/4h direction (htf_against_counter_trend)",
+				candidate.V7SetupType, decision.Symbol, decision.Confidence, store.V7CounterTrendMinConfidence), Candidate: candidate}
 		}
 	}
 
 	if err := validateHunterV7DecisionSignalContract(candidate, decision); err != nil {
-		return err
+		return hunterV7GuardOutcome{Err: err, Candidate: candidate}
+	}
+	// U11 F1: a ladder_rebound_pullback conditional candidate must NEVER bypass
+	// conditional registration into a market order if the decision was not
+	// hydrated with matching conditional fields.
+	if firePrice == 0 && candidate.V7ConditionalEntry &&
+		candidate.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback &&
+		!hunterV7IsLadderReboundConditional(candidate, decision) {
+		return hunterV7GuardOutcome{
+			Err: fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: conditional ladder_rebound_pullback candidate requires hydrated conditional decision (signal_contract_mismatch)",
+				candidate.V7SetupType, decision.Symbol),
+			Candidate: candidate,
+		}
 	}
 	// Stage B (live evidence, no mutation) + Stage C (explicit apply): the
 	// fresh_* codes minted here are what the pure freshness/confirmation
 	// checks below consume.
-	if hunterV7OpenNeedsGuardRefresh(candidate) {
+	if hunterV7OpenNeedsGuardRefreshForDecision(candidate, decision) {
 		side := "long"
 		if decision.Action == "open_short" {
 			side = "short"
 		}
 		price := hunterV7DecisionReferencePrice(ctx, candidate, decision)
+		if firePrice > 0 {
+			price = firePrice
+		}
 		evidence, err := at.collectHunterV7RefreshEvidence(ctx, decision, side, price, decision.Price)
 		if err != nil {
-			return err
+			return hunterV7GuardOutcome{Err: err, Candidate: candidate}
 		}
 		evidence.applyTo(candidate)
 	}
 	// Stage A again (pure, evidence-aware): freshness, required confirmations
 	// and tag combos re-evaluated against the applied evidence.
 	if err := validateHunterV7SignalFreshness(candidate, decision); err != nil {
-		return err
+		return hunterV7GuardOutcome{Err: err, Candidate: candidate}
 	}
-	if err := validateHunterV7RequiredConfirmations(candidate, decision); err != nil {
-		return err
+	if err := at.validateHunterV7SnapshotBudget(candidate, decision); err != nil {
+		return hunterV7GuardOutcome{Err: err, Candidate: candidate}
 	}
-	if err := validateHunterV7RiskTagCombos(candidate, decision); err != nil {
-		return err
+	refPrice := hunterV7DecisionReferencePrice(ctx, candidate, decision)
+	if firePrice > 0 {
+		refPrice = firePrice
+	}
+	if confirmErr := validateHunterV7RequiredConfirmationsAtPrice(candidate, decision, refPrice); confirmErr != nil {
+		// U9 P0-2: determine whether this rejection is a SOLE closed-bar
+		// trigger confirmation failure with zero coexisting guard blockers.
+		// Post-confirmation checks are evaluated purely (no sizing mutation).
+		side := "long"
+		if decision.Action == "open_short" {
+			side = "short"
+		}
+		if code, ok := hunterV7SoleClosedBarTriggerBlocker(candidate, side); ok &&
+			at.validateHunterV7PostConfirmGuardChecksAtPrice(ctx, candidate, decision, firePrice) == nil {
+			return hunterV7GuardOutcome{
+				Err:                      confirmErr,
+				Candidate:                candidate,
+				SoleClosedBarConfirmCode: code,
+			}
+		}
+		return hunterV7GuardOutcome{Err: confirmErr, Candidate: candidate}
+	}
+	if err := validateHunterV7RiskTagCombosOnly(candidate, decision); err != nil {
+		return hunterV7GuardOutcome{Err: err, Candidate: candidate}
 	}
 
-	// Stage C (explicit position mutation).
+	if err := at.validateHunterV7PostSizingGuardChecksAtPrice(ctx, candidate, decision, firePrice); err != nil {
+		return hunterV7GuardOutcome{Err: err, Candidate: candidate}
+	}
+
+	// U13: Regime-direction asymmetry — a candidate marked counter-trend by
+	// regime_against_direction is NOT eligible for a direct MARKET open,
+	// regardless of tier (EXECUTABLE included). Conditional paths (#162/U11
+	// stamped registration, U9 sole-closed-bar reroute above, U12 LLM-trigger
+	// registration, and conditional fire-time execution) remain eligible.
+	// Absent/unknown markers are treated as non-counter-trend and logged at debug.
+	if !fromConditionalFire && !(decision.HunterV7ConditionalEntry && candidate.V7ConditionalEntry) {
+		isCounterTrend, markerKnown := kernel.HunterV7CandidateCounterTrend(*candidate)
+		if !markerKnown {
+			logger.Debugf("[HUNTER V7 U13] %s %s (%s): regime_against_direction marker absent/unknown (market_regime=%q, stack=%q); treating as non-counter-trend",
+				candidate.V7SetupType, decision.Symbol, decision.Action, candidate.V7MarketRegime, candidate.V7Stack)
+		} else if isCounterTrend {
+			return hunterV7GuardOutcome{
+				Err: fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: counter-trend candidate (%s, market_regime=%s) is not eligible for direct market open (%s)",
+					candidate.V7SetupType, decision.Symbol, store.V7RiskTagRegimeAgainstDirection, candidate.V7MarketRegime, store.V7BlockedReasonCounterTrendMarketOpenForbidden),
+				Candidate:         candidate,
+				BlockedReasonCode: store.V7BlockedReasonCounterTrendMarketOpenForbidden,
+			}
+		}
+	}
+
+	// Stage C (explicit position mutation) — applied only after all pure guards pass.
+	applyHunterV7RiskSizingPolicy(candidate, decision)
 	at.capHunterV7LowLiquidityPosition(decision, candidate)
 
+	return hunterV7GuardOutcome{Candidate: candidate}
+}
+
+func (at *AutoTrader) validateHunterV7PostConfirmGuardChecks(ctx *kernel.Context, candidate *kernel.CandidateCoin, decision *kernel.Decision) error {
+	return at.validateHunterV7PostConfirmGuardChecksAtPrice(ctx, candidate, decision, 0)
+}
+
+func (at *AutoTrader) validateHunterV7PostConfirmGuardChecksAtPrice(ctx *kernel.Context, candidate *kernel.CandidateCoin, decision *kernel.Decision, firePrice float64) error {
+	if err := validateHunterV7RiskTagCombosOnly(candidate, decision); err != nil {
+		return err
+	}
+	return at.validateHunterV7PostSizingGuardChecksAtPrice(ctx, candidate, decision, firePrice)
+}
+
+func (at *AutoTrader) validateHunterV7PostSizingGuardChecks(ctx *kernel.Context, candidate *kernel.CandidateCoin, decision *kernel.Decision) error {
+	return at.validateHunterV7PostSizingGuardChecksAtPrice(ctx, candidate, decision, 0)
+}
+
+func (at *AutoTrader) validateHunterV7PostSizingGuardChecksAtPrice(ctx *kernel.Context, candidate *kernel.CandidateCoin, decision *kernel.Decision, firePrice float64) error {
 	// Look up per-setup guard thresholds from strategy config
 	guard := at.setupGuardForSetup(candidate.V7SetupType)
 	price := hunterV7DecisionReferencePrice(ctx, candidate, decision)
-	if price > 0 {
-		if err := validateHunterV7WhaleFlowGuard(candidate, decision, price); err != nil {
+	zonePrice := price
+	if firePrice > 0 {
+		zonePrice = firePrice
+	}
+	if zonePrice > 0 {
+		if err := validateHunterV7EntryZone(candidate, decision, zonePrice); err != nil {
+			return err
+		}
+		if err := validateHunterV7WhaleFlowGuard(candidate, decision, zonePrice); err != nil {
 			return err
 		}
 	}
@@ -1747,7 +2222,28 @@ func (at *AutoTrader) validateHunterV7ExecutionGuard(ctx *kernel.Context, decisi
 		}
 	}
 
-	// Zone position checks
+	// Zone position checks (U10b Fix 1 / U10c Fix A: MinZonePosShort / MaxZonePosLong
+	// are pullback-retest rules and do not veto confirmed within-band breakout
+	// continuation entries; otherwise always evaluate at zonePrice — firePrice when
+	// firing, decision reference price otherwise — with no fallback to stale t0 price).
+	// U11 / P1-1 (F3): ladder rebound pullback conditional entries defer
+	// MinZonePosShort ONLY at registration (firePrice == 0); at fire time
+	// (firePrice > 0), the setup zone-position guard is evaluated at firePrice
+	// with full market-path semantics.
+	deferPullbackZonePos := firePrice == 0 && hunterV7IsLadderReboundConditional(candidate, decision)
+	if !deferPullbackZonePos && !kernel.HunterV7CandidateInBreakoutBand(*candidate, zonePrice) {
+		if err := at.validateHunterV7SetupZonePosGuard(candidate, decision, guard, zonePrice); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (at *AutoTrader) validateHunterV7SetupZonePosGuard(candidate *kernel.CandidateCoin, decision *kernel.Decision, guard *setupGuardDefaults, price float64) error {
+	if candidate == nil || decision == nil || guard == nil {
+		return nil
+	}
 	if pos, ok := hunterV7EntryZonePositionPct(candidate, price); ok {
 		if decision.Action == "open_short" && guard.MinZonePosShort > 0 && int(pos) < guard.MinZonePosShort {
 			return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s SHORT blocked: price not near entry-zone upper/retest area (zone_pos %.1f%%, min %d%%)",
@@ -1758,8 +2254,95 @@ func (at *AutoTrader) validateHunterV7ExecutionGuard(ctx *kernel.Context, decisi
 				candidate.V7SetupType, decision.Symbol, pos, guard.MaxZonePosLong)
 		}
 	}
-
 	return nil
+}
+
+// hunterV7SoleClosedBarTriggerBlocker (U9 P0-2) returns (code, true) iff
+// candidate's confirmation failure consists of EXACTLY ONE unresolved failing
+// confirmation, no hard blocks exist (PassedHard && len(MissingHard)==0), that
+// sole code is machine-verifiable & required by candidate, it belongs to the
+// U5 closed-bar trigger family (local.V7ConfirmIsClosedBarTrigger), and its
+// direction matches side.
+func hunterV7SoleClosedBarTriggerBlocker(candidate *kernel.CandidateCoin, side string) (string, bool) {
+	if candidate == nil || candidate.V7ConfirmSummary == nil {
+		return "", false
+	}
+	summary := candidate.V7ConfirmSummary
+	if !summary.PassedHard || len(summary.MissingHard) > 0 {
+		return "", false
+	}
+	required := map[string]struct{}{}
+	for _, code := range local.V7MachineConfirms(candidate.V7RequiredConfirms) {
+		required[code] = struct{}{}
+	}
+	if len(required) == 0 {
+		return "", false
+	}
+	unresolved := map[string]struct{}{}
+	for _, check := range summary.MissingReview {
+		if _, isReq := required[check.Code]; isReq && hunterV7ReviewableConfirmationSatisfiedByRefresh(candidate, check.Code) {
+			continue
+		}
+		code := strings.TrimSpace(check.Code)
+		if code == "" {
+			return "", false
+		}
+		unresolved[code] = struct{}{}
+	}
+	for _, check := range summary.ContextChecks {
+		if check.Passed {
+			continue
+		}
+		if _, isReq := required[check.Code]; isReq {
+			if hunterV7ReviewableConfirmationSatisfiedByRefresh(candidate, check.Code) {
+				continue
+			}
+			unresolved[check.Code] = struct{}{}
+		}
+	}
+	if len(unresolved) != 1 {
+		return "", false
+	}
+	var sole string
+	for code := range unresolved {
+		sole = code
+	}
+	if _, isReq := required[sole]; !isReq {
+		return "", false
+	}
+	if !local.V7ConfirmIsClosedBarTrigger(sole) || !hunterV7ClosedBarTriggerMatchesSide(sole, side) {
+		return "", false
+	}
+	return sole, true
+}
+
+func hunterV7ClosedBarTriggerMatchesSide(code, side string) bool {
+	switch code {
+	case "5m_or_15m_close_below_trigger":
+		return side == "short"
+	case "5m_or_15m_close_above_trigger", "5m_or_15m_close_above_entry_zone":
+		return side == "long"
+	case "5m_or_15m_close_through_breakout_level":
+		return side == "long" || side == "short"
+	default:
+		return false
+	}
+}
+
+func hunterV7OpenNeedsGuardRefreshForDecision(candidate *kernel.CandidateCoin, decision *kernel.Decision) bool {
+	if candidate == nil {
+		return false
+	}
+	if containsStringValue(candidate.V7RiskTags, "stale_data_risk") && !containsStringValue(candidate.V7ReasonCodes, "fresh_micro_confirmed") {
+		return true
+	}
+	// U11 / P1-1 (F1): at registration time, a hydrated ladder rebound pullback
+	// conditional candidate defers its rebound_pending confirmation gap until
+	// closed-bar pullback+rejection fires; candidate flags alone never waive.
+	if hunterV7IsLadderReboundConditional(candidate, decision) {
+		return false
+	}
+	return hunterV7OpenNeedsGuardRefresh(candidate)
 }
 
 func hunterV7OpenNeedsGuardRefresh(candidate *kernel.CandidateCoin) bool {
@@ -1786,7 +2369,67 @@ func hunterV7OpenNeedsGuardRefresh(candidate *kernel.CandidateCoin) bool {
 }
 
 func validateHunterV7RequiredConfirmations(candidate *kernel.CandidateCoin, decision *kernel.Decision) error {
-	if candidate == nil || decision == nil || len(candidate.V7RequiredConfirms) == 0 {
+	price := 0.0
+	if decision != nil {
+		price = decision.Price
+	}
+	return validateHunterV7RequiredConfirmationsAtPrice(candidate, decision, price)
+}
+
+// hunterV7IsLadderReboundConditional reports whether BOTH the candidate and the
+// hydrated decision represent a registration-time U11/P1-1 ladder rebound
+// pullback conditional entry (F1: candidate flags alone must never waive guards).
+func hunterV7IsLadderReboundConditional(candidate *kernel.CandidateCoin, decision *kernel.Decision) bool {
+	if candidate == nil || decision == nil {
+		return false
+	}
+	return candidate.V7ConditionalEntry &&
+		candidate.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback &&
+		decision.HunterV7ConditionalEntry &&
+		decision.HunterV7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback
+}
+
+// hunterV7PullbackRegistrationDeferredConfirm reports whether a missing review
+// confirmation code is deferred until fire time during registration of a U11
+// ladder rebound pullback conditional entry. All non-rebound confirmations
+// (taker flow, hard RR, etc.) remain strictly enforced at registration time.
+func hunterV7PullbackRegistrationDeferredConfirm(candidate *kernel.CandidateCoin, decision *kernel.Decision, code string, price float64) bool {
+	if !hunterV7IsLadderReboundConditional(candidate, decision) {
+		return false
+	}
+	switch code {
+	case "5m_or_15m_close_below_trigger", "no_new_high_after_rejection":
+		return strings.EqualFold(candidate.Direction, "SHORT")
+	case "5m_or_15m_close_above_trigger", "no_new_low_after_reclaim":
+		return strings.EqualFold(candidate.Direction, "LONG")
+	case "live_price_in_entry_zone":
+		lower, upper := candidate.V7EntryZone.Lower, candidate.V7EntryZone.Upper
+		if lower > upper {
+			lower, upper = upper, lower
+		}
+		// Use the candidate's live price (not decision.Price which is anchored
+		// at the trigger edge for conditional entries) to verify breakout-side
+		// overshoot vs stop-side breach.
+		livePrice := 0.0
+		if candidate.V7PriceContext != nil {
+			livePrice = candidate.V7PriceContext.Last
+		}
+		if livePrice <= 0 {
+			livePrice = price
+		}
+		if strings.EqualFold(candidate.Direction, "SHORT") {
+			return livePrice > 0 && lower > 0 && livePrice < lower
+		}
+		return livePrice > 0 && upper > 0 && livePrice > upper
+	default:
+		return false
+	}
+}
+
+func validateHunterV7RequiredConfirmationsAtPrice(candidate *kernel.CandidateCoin, decision *kernel.Decision, price float64) error {
+	// #133: only machine-verified codes are enforced; an LLM checklist code
+	// (or one never registered) can never block an open on its own.
+	if candidate == nil || decision == nil || len(local.V7MachineConfirms(candidate.V7RequiredConfirms)) == 0 {
 		return nil
 	}
 	summary := candidate.V7ConfirmSummary
@@ -1798,13 +2441,8 @@ func validateHunterV7RequiredConfirmations(candidate *kernel.CandidateCoin, deci
 			candidate.V7SetupType, decision.Symbol)
 	}
 	required := map[string]struct{}{}
-	for _, code := range candidate.V7RequiredConfirms {
-		if code != "" {
-			required[code] = struct{}{}
-		}
-	}
-	if len(required) == 0 {
-		return nil
+	for _, code := range local.V7MachineConfirms(candidate.V7RequiredConfirms) {
+		required[code] = struct{}{}
 	}
 	for _, check := range summary.MissingHard {
 		if _, ok := required[check.Code]; ok {
@@ -1814,7 +2452,10 @@ func validateHunterV7RequiredConfirmations(candidate *kernel.CandidateCoin, deci
 	}
 	for _, check := range summary.MissingReview {
 		if _, ok := required[check.Code]; ok {
-			if hunterV7ReviewableConfirmationSatisfiedByRefresh(candidate, check.Code) {
+			if hunterV7PullbackRegistrationDeferredConfirm(candidate, decision, check.Code, price) {
+				continue
+			}
+			if hunterV7ReviewableConfirmationSatisfiedByRefreshAtPrice(candidate, check.Code, price) {
 				continue
 			}
 			return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: required confirmation %s failed (confirmation_missing)",
@@ -1822,8 +2463,14 @@ func validateHunterV7RequiredConfirmations(candidate *kernel.CandidateCoin, deci
 		}
 	}
 	for _, check := range summary.ContextChecks {
+		if check.Passed {
+			continue
+		}
 		if _, ok := required[check.Code]; ok {
-			if hunterV7ReviewableConfirmationSatisfiedByRefresh(candidate, check.Code) {
+			if hunterV7PullbackRegistrationDeferredConfirm(candidate, decision, check.Code, price) {
+				continue
+			}
+			if hunterV7ReviewableConfirmationSatisfiedByRefreshAtPrice(candidate, check.Code, price) {
 				continue
 			}
 			return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: required confirmation %s is context-only/unverified (confirmation_missing)",
@@ -1848,10 +2495,7 @@ func hunterV7RequiredConfirmationsCanBeSatisfiedByRefresh(candidate *kernel.Cand
 	if candidate == nil || len(candidate.V7RequiredConfirms) == 0 {
 		return false
 	}
-	for _, code := range candidate.V7RequiredConfirms {
-		if code == "" {
-			continue
-		}
+	for _, code := range local.V7MachineConfirms(candidate.V7RequiredConfirms) {
 		if !hunterV7ConfirmationCanBeSatisfiedByRefresh(code) {
 			return false
 		}
@@ -1885,14 +2529,92 @@ func hunterV7HasOnlyLiveReviewableConfirmationGaps(candidate *kernel.CandidateCo
 }
 
 func hunterV7ReviewableConfirmationSatisfiedByRefresh(candidate *kernel.CandidateCoin, code string) bool {
+	return hunterV7ReviewableConfirmationSatisfiedByRefreshAtPrice(candidate, code, 0)
+}
+
+func hunterV7ReviewableConfirmationSatisfiedByRefreshAtPrice(candidate *kernel.CandidateCoin, code string, price float64) bool {
 	if candidate == nil || !strings.EqualFold(candidate.V7ExecutionTier, "REVIEWABLE") {
 		return false
 	}
 	if !hunterV7ConfirmationCanBeSatisfiedByRefresh(code) {
 		return false
 	}
-	return containsStringValue(candidate.V7ReasonCodes, "fresh_micro_confirmed") &&
-		containsStringValue(candidate.V7ReasonCodes, "fresh_rest_confirmed")
+	if !containsStringValue(candidate.V7ReasonCodes, "fresh_micro_confirmed") ||
+		!containsStringValue(candidate.V7ReasonCodes, "fresh_rest_confirmed") {
+		return false
+	}
+	// #136 / U5b: for any live-verifiable code, re-evaluate its shared
+	// predicate on the candidate's current facts and require known && passed.
+	// An unknown verdict (missing inputs / missing closed bars) must never
+	// waive a confirmation.
+	if local.V7ConfirmLiveVerifiable(code) {
+		passed, known := kernel.HunterV7VerifyConfirmation(*candidate, nil, price, code)
+		return known && passed
+	}
+	return true
+}
+
+func hunterV7PriceInsideOriginalEntryZone(zone local.V7PriceZone, price float64) bool {
+	if !(price > 0 && zone.Lower > 0 && zone.Upper > 0) {
+		return false
+	}
+	lo, hi := zone.Lower, zone.Upper
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	return price >= lo && price <= hi
+}
+
+// validateHunterV7EntryZone enforces entry-zone membership at decision time
+// for live-price (non-conditional) opens that require live_price_in_entry_zone,
+// calling the single shared tolerance-band helper
+// kernel.HunterV7CandidateInsideEntryZone -> local.V7PriceInsideEntryZone
+// (U10 / P1-2). For U11 and U12 pullback conditional entries at fire time
+// (U11 F2 / U12b F7), membership is validated strictly against the ORIGINAL
+// entry zone [Lower, Upper] on both snapshot firePrice and live orderbook
+// finalPrice (and fails closed when price <= 0).
+func validateHunterV7EntryZone(candidate *kernel.CandidateCoin, decision *kernel.Decision, price float64) error {
+	if candidate == nil || decision == nil {
+		return nil
+	}
+	if candidate.V7ConditionalEntry {
+		if candidate.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback {
+			if hunterV7IsLadderReboundConditional(candidate, decision) {
+				return nil
+			}
+		} else {
+			return nil
+		}
+	}
+	isPullbackFire := candidate.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback ||
+		decision.HunterV7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback ||
+		candidate.V7ConditionalSource == store.LifecycleEntrySourceLLMTriggerConditional ||
+		decision.HunterV7ConditionalSource == store.LifecycleEntrySourceLLMTriggerConditional
+	if isPullbackFire {
+		if candidate.V7EntryZone.Lower <= 0 || candidate.V7EntryZone.Upper <= 0 {
+			return nil
+		}
+		if price <= 0 {
+			return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: missing live price for pullback original entry zone check [%.8f, %.8f] (live_price_in_entry_zone)",
+				candidate.V7SetupType, decision.Symbol, candidate.V7EntryZone.Lower, candidate.V7EntryZone.Upper)
+		}
+		if !hunterV7PriceInsideOriginalEntryZone(candidate.V7EntryZone, price) {
+			return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: live price %.8f is outside original entry zone [%.8f, %.8f] (live_price_in_entry_zone)",
+				candidate.V7SetupType, decision.Symbol, price, candidate.V7EntryZone.Lower, candidate.V7EntryZone.Upper)
+		}
+		return nil
+	}
+	if !containsStringValue(candidate.V7RequiredConfirms, "live_price_in_entry_zone") {
+		return nil
+	}
+	if price <= 0 || candidate.V7EntryZone.Lower <= 0 || candidate.V7EntryZone.Upper <= 0 {
+		return nil
+	}
+	if !kernel.HunterV7CandidateInsideEntryZone(*candidate, price) {
+		return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: live price %.8f is outside entry zone [%.8f, %.8f] (live_price_in_entry_zone)",
+			candidate.V7SetupType, decision.Symbol, price, candidate.V7EntryZone.Lower, candidate.V7EntryZone.Upper)
+	}
+	return nil
 }
 
 func hunterV7ConfirmationCanBeSatisfiedByRefresh(code string) bool {
@@ -1922,11 +2644,13 @@ func validateHunterV7DecisionSignalContract(candidate *kernel.CandidateCoin, dec
 		return fmt.Errorf("❌ [HUNTER V7 GUARD] %s blocked: decision direction %s conflicts with Hunter v7 signal direction %s (signal_contract_mismatch)",
 			decision.Symbol, wantDirection, candidate.Direction)
 	}
-	if selectedSetup := strings.TrimSpace(decision.SelectedHunterV7Setup); selectedSetup != "" && candidate.V7SetupType != "" && !strings.EqualFold(selectedSetup, candidate.V7SetupType) {
+	// U11: setups compare in canonical form (t2_ prefix optional, D2 (a))
+	// and the tier with or without the hybrid_v2 enum prefix "tier_".
+	if selectedSetup := strings.TrimSpace(decision.SelectedHunterV7Setup); selectedSetup != "" && candidate.V7SetupType != "" && !strings.EqualFold(store.V7CanonicalSetupType(selectedSetup), store.V7CanonicalSetupType(candidate.V7SetupType)) {
 		return fmt.Errorf("❌ [HUNTER V7 GUARD] %s blocked: selected setup %q conflicts with Hunter v7 setup %q (signal_contract_mismatch)",
 			decision.Symbol, selectedSetup, candidate.V7SetupType)
 	}
-	if selectedTier := strings.TrimSpace(decision.SelectedHunterV7Tier); selectedTier != "" && candidate.V7ExecutionTier != "" && !strings.EqualFold(selectedTier, candidate.V7ExecutionTier) {
+	if selectedTier := strings.TrimSpace(decision.SelectedHunterV7Tier); selectedTier != "" && candidate.V7ExecutionTier != "" && !strings.EqualFold(strings.TrimPrefix(strings.ToLower(selectedTier), "tier_"), candidate.V7ExecutionTier) {
 		return fmt.Errorf("❌ [HUNTER V7 GUARD] %s blocked: selected tier %q conflicts with Hunter v7 tier %q (signal_contract_mismatch)",
 			decision.Symbol, selectedTier, candidate.V7ExecutionTier)
 	}
@@ -1937,14 +2661,11 @@ func validateHunterV7SignalFreshness(candidate *kernel.CandidateCoin, decision *
 	if candidate == nil || decision == nil {
 		return nil
 	}
-	ageMs := decision.SignalAgeMs
-	if ageMs <= 0 {
-		if candidate.V7DataFreshness.PriceAgeMs > 0 {
-			ageMs = candidate.V7DataFreshness.PriceAgeMs
-		} else {
-			ageMs = candidate.V7DataFreshness.SnapshotAgeMs
-		}
-	}
+	// #87 / AUD-E1: backend ages only. The model's signal_age_ms is an
+	// echo of prompt text and can be anything (1 used to pass a 120s-old
+	// high-volatility signal), so it is ignored here (#119: the same helper
+	// as the U10 snapshot budget).
+	ageMs := hunterV7BackendDataAgeMs(candidate)
 	if ageMs <= 0 {
 		return nil
 	}
@@ -1958,7 +2679,7 @@ func validateHunterV7SignalFreshness(candidate *kernel.CandidateCoin, decision *
 	return nil
 }
 
-func validateHunterV7RiskTagCombos(candidate *kernel.CandidateCoin, decision *kernel.Decision) error {
+func validateHunterV7RiskTagCombosOnly(candidate *kernel.CandidateCoin, decision *kernel.Decision) error {
 	if candidate == nil || decision == nil {
 		return nil
 	}
@@ -1974,6 +2695,13 @@ func validateHunterV7RiskTagCombos(candidate *kernel.CandidateCoin, decision *ke
 	if containsStringValue(tags, "stale_data_risk") && !containsStringValue(candidate.V7ReasonCodes, "fresh_micro_confirmed") {
 		return fmt.Errorf("❌ [HUNTER V7 GUARD] %s %s blocked: stale_data_risk requires fresh_micro_confirmed before open (stale_data_risk)",
 			candidate.V7SetupType, decision.Symbol)
+	}
+	return nil
+}
+
+func validateHunterV7RiskTagCombos(candidate *kernel.CandidateCoin, decision *kernel.Decision) error {
+	if err := validateHunterV7RiskTagCombosOnly(candidate, decision); err != nil {
+		return err
 	}
 	applyHunterV7RiskSizingPolicy(candidate, decision)
 	return nil
@@ -2019,9 +2747,14 @@ func applyHunterV7RiskSizingPolicy(candidate *kernel.CandidateCoin, decision *ke
 		apply(0.50, 10, "reviewable_tier")
 	}
 
-	if sizeMultiplier < 1 && decision.PositionSizeUSD > 0 {
+	applied := decision.HunterV7RiskSizingMultiplier
+	if applied <= 0 || applied > 1 {
+		applied = 1.0
+	}
+	if sizeMultiplier < applied && decision.PositionSizeUSD > 0 {
 		oldSize := decision.PositionSizeUSD
-		decision.PositionSizeUSD = oldSize * sizeMultiplier
+		decision.PositionSizeUSD = oldSize * (sizeMultiplier / applied)
+		decision.HunterV7RiskSizingMultiplier = sizeMultiplier
 		logger.Infof("  ⚠️ [HUNTER V7 GUARD] %s %s risk sizing %.2fx (%s): %.2f → %.2f",
 			candidate.V7SetupType, decision.Symbol, sizeMultiplier, strings.Join(reasons, ","), oldSize, decision.PositionSizeUSD)
 	}
@@ -2052,9 +2785,11 @@ func validateHunterV7WhaleFlowGuard(candidate *kernel.CandidateCoin, decision *k
 		return fmt.Errorf("❌ [HUNTER V7 GUARD] whale_flow_reversal %s LONG blocked: entry zone position %.1f%% exceeds 45%% confirmation limit",
 			decision.Symbol, pos)
 	}
-	if taker := hunterV7CandidateTakerBuy15m(candidate); taker > 0 && taker < 0.56 {
-		return fmt.Errorf("❌ [HUNTER V7 GUARD] whale_flow_reversal %s LONG blocked: taker_buy_15m %.3f below 0.560",
-			decision.Symbol, taker)
+	// #136: the same named floor taker_flow_confirms_long uses for this setup.
+	floor := local.V7ConfirmTakerLongThreshold(local.V7SetupWhaleFlow)
+	if taker := hunterV7CandidateTakerBuy15m(candidate); taker > 0 && taker < floor {
+		return fmt.Errorf("❌ [HUNTER V7 GUARD] whale_flow_reversal %s LONG blocked: taker_buy_15m %.3f below %.3f",
+			decision.Symbol, taker, floor)
 	}
 	return nil
 }
@@ -2130,6 +2865,18 @@ func (at *AutoTrader) capHunterV7LowLiquidityPosition(decision *kernel.Decision,
 	if capUSD <= 0 || decision.PositionSizeUSD <= capUSD {
 		return
 	}
+	// P1-3 bug fix: the liquidity cap must never force the size below the
+	// minimum tradable notional. Without this floor, every coin with 24h
+	// quote volume < ~2.4M gets capped under 12 USDT and then silently
+	// vetoed by enforceMinPositionSize — an invisible, strategy-independent
+	// filter on exactly the small-cap coins the strategy targets.
+	minSize := 12.0
+	if at.config.StrategyConfig != nil && at.config.StrategyConfig.RiskControl.MinPositionSize > 0 {
+		minSize = at.config.StrategyConfig.RiskControl.MinPositionSize
+	}
+	if capUSD < minSize {
+		capUSD = minSize
+	}
 	oldSize := decision.PositionSizeUSD
 	decision.PositionSizeUSD = capUSD
 	logger.Infof("  🧯 [HUNTER V7 LIQUIDITY CAP] %s quote_volume_24h=%.0f caps position %.2f → %.2f USDT",
@@ -2156,55 +2903,22 @@ func hunterV7LiquidityPositionCapUSD(quoteVolume24h float64) float64 {
 // setupGuardForSetup returns the guard config for a given setup type.
 // Returns nil if no guard is configured (setup is unconstrained).
 func (at *AutoTrader) setupGuardForSetup(setupType string) *setupGuardDefaults {
-	// First check strategy config overrides
-	if at.config.StrategyConfig != nil && at.config.StrategyConfig.RiskControl.SetupGuard != nil {
-		if sg, ok := at.config.StrategyConfig.RiskControl.SetupGuard[setupType]; ok {
-			return &setupGuardDefaults{
-				MinZonePosShort: sg.MinZonePosShort,
-				MaxZonePosLong:  sg.MaxZonePosLong,
-				RequireOIFlush:  sg.RequireOIFlush,
-			}
-		}
+	// #95: strategy entries over the built-in defaults, from the resolver.
+	sg, ok := at.resolved().SetupGuardFor(setupType)
+	if !ok {
+		return nil
 	}
-	// Built-in defaults for well-known setups
-	return builtinSetupGuardDefaults(setupType)
+	return &setupGuardDefaults{
+		MinZonePosShort: sg.MinZonePosShort,
+		MaxZonePosLong:  sg.MaxZonePosLong,
+		RequireOIFlush:  sg.RequireOIFlush,
+	}
 }
 
 type setupGuardDefaults struct {
 	MinZonePosShort int
 	MaxZonePosLong  int
 	RequireOIFlush  bool
-}
-
-// builtinSetupGuardDefaults returns hardcoded guard defaults for known setup types.
-// Setups not listed here return nil (no guard).
-func builtinSetupGuardDefaults(setupType string) *setupGuardDefaults {
-	switch setupType {
-	case "funding_reversal":
-		return &setupGuardDefaults{MinZonePosShort: 0, MaxZonePosLong: 35, RequireOIFlush: true}
-	case "distribution_short":
-		return &setupGuardDefaults{MinZonePosShort: 60, MaxZonePosLong: 100, RequireOIFlush: false}
-	case "long_squeeze_short":
-		return &setupGuardDefaults{MinZonePosShort: 60, MaxZonePosLong: 100, RequireOIFlush: false}
-	case "breakdown_momentum_short":
-		return &setupGuardDefaults{MinZonePosShort: 45, MaxZonePosLong: 100, RequireOIFlush: false}
-	case "alt_ladder_breakdown_short":
-		return &setupGuardDefaults{MinZonePosShort: 40, MaxZonePosLong: 100, RequireOIFlush: false}
-	case "range_reversion":
-		return &setupGuardDefaults{MinZonePosShort: 55, MaxZonePosLong: 45, RequireOIFlush: false}
-	case "pullback_reversal_long":
-		return &setupGuardDefaults{MinZonePosShort: 0, MaxZonePosLong: 50, RequireOIFlush: false}
-	case "alt_ladder_momentum_long":
-		return &setupGuardDefaults{MinZonePosShort: 0, MaxZonePosLong: 72, RequireOIFlush: false}
-	case "mms_bottom_wake_long":
-		return &setupGuardDefaults{MinZonePosShort: 0, MaxZonePosLong: 65, RequireOIFlush: false}
-	case "mms_trend_ride_long":
-		return &setupGuardDefaults{MinZonePosShort: 0, MaxZonePosLong: 70, RequireOIFlush: false}
-	case "mms_squeeze_engine_long":
-		return &setupGuardDefaults{MinZonePosShort: 0, MaxZonePosLong: 75, RequireOIFlush: false}
-	default:
-		return nil
-	}
 }
 
 func hunterV7CandidateForDecision(ctx *kernel.Context, decision *kernel.Decision) *kernel.CandidateCoin {
@@ -2275,14 +2989,45 @@ func hunterV7FundingReversalOIState(candidate *kernel.CandidateCoin) string {
 	return "neutral"
 }
 
+// hunterV7EntryZonePositionPct is the trader's reader of the canonical
+// zone_position (#134): local.V7ZonePositionPctClamped at the live price —
+// from the lower edge for both directions, clamped to [0,100].
 func hunterV7EntryZonePositionPct(candidate *kernel.CandidateCoin, price float64) (float64, bool) {
 	if candidate == nil {
 		return 0, false
 	}
-	return local.V7ZonePositionPct(candidate.V7EntryZone, price)
+	return local.V7ZonePositionPctClamped(candidate.V7EntryZone, price)
 }
 
 // validateOpenDecision enforces non-negotiable safety checks before any open order.
+// checkEntryPriceDrift is the entry drift check of validateOpenDecision,
+// also re-applied on the book re-read right before the order (#92 / C7).
+func (at *AutoTrader) checkEntryPriceDrift(decision *kernel.Decision, currentPrice float64) error {
+	maxPriceDeviationPct := at.decisionMaxEntryPriceDeviationPct(decision)
+	if maxPriceDeviationPct <= 0 {
+		return nil
+	}
+	if decision.Price <= 0 {
+		if at.isHunterV7Strategy() {
+			return fmt.Errorf("❌ [RISK CONTROL] Decision price is required for Hunter v7 open order on %s", decision.Symbol)
+		}
+		return nil
+	}
+	// U9: drift is measured from the class's reference price
+	// (decision by default, trigger when the profile selects it).
+	refPrice := decisionDriftReferencePrice(decision, decision.Price)
+	deviationPct := math.Abs(currentPrice-refPrice) / refPrice * 100
+	if deviationPct > maxPriceDeviationPct {
+		refName := "decision"
+		if refPrice != decision.Price {
+			refName = "trigger"
+		}
+		return fmt.Errorf("❌ [RISK CONTROL] Entry price drift %.3f%% exceeds max %.3f%% for %s (%s %.8f, execution %.8f)",
+			deviationPct, maxPriceDeviationPct, decision.Symbol, refName, refPrice, currentPrice)
+	}
+	return nil
+}
+
 func (at *AutoTrader) validateOpenDecision(decision *kernel.Decision, currentPrice float64, side string) error {
 	if decision == nil {
 		return fmt.Errorf("❌ [RISK CONTROL] Decision is nil")
@@ -2297,19 +3042,8 @@ func (at *AutoTrader) validateOpenDecision(decision *kernel.Decision, currentPri
 		return fmt.Errorf("❌ [RISK CONTROL] Leverage must be positive for %s", decision.Symbol)
 	}
 
-	maxPriceDeviationPct := at.maxEntryPriceDeviationPct()
-	if maxPriceDeviationPct > 0 {
-		if decision.Price <= 0 {
-			if at.isHunterV7Strategy() {
-				return fmt.Errorf("❌ [RISK CONTROL] Decision price is required for Hunter v7 open order on %s", decision.Symbol)
-			}
-		} else {
-			deviationPct := math.Abs(currentPrice-decision.Price) / decision.Price * 100
-			if deviationPct > maxPriceDeviationPct {
-				return fmt.Errorf("❌ [RISK CONTROL] Entry price drift %.3f%% exceeds max %.3f%% for %s (decision %.8f, execution %.8f)",
-					deviationPct, maxPriceDeviationPct, decision.Symbol, decision.Price, currentPrice)
-			}
-		}
+	if err := at.checkEntryPriceDrift(decision, currentPrice); err != nil {
+		return err
 	}
 
 	var minRiskRewardRatio float64
@@ -2331,7 +3065,7 @@ func (at *AutoTrader) validateOpenDecision(decision *kernel.Decision, currentPri
 				decision.Leverage, maxLeverage, decision.Symbol)
 		}
 
-		minRiskRewardRatio = riskControl.MinRiskRewardRatio
+		minRiskRewardRatio = at.decisionMinRiskRewardRatio(decision)
 	}
 
 	if decision.StopLoss <= 0 || decision.TakeProfit <= 0 {
@@ -2362,7 +3096,7 @@ func (at *AutoTrader) validateOpenDecision(decision *kernel.Decision, currentPri
 		return fmt.Errorf("❌ [RISK CONTROL] Invalid risk/reward distance for %s", decision.Symbol)
 	}
 
-	if minStopLossMovePct := at.minStopLossPriceMovePct(); minStopLossMovePct > 0 {
+	if minStopLossMovePct := at.decisionMinStopLossPriceMovePct(decision); minStopLossMovePct > 0 {
 		stopLossMovePct := riskDistance / currentPrice * 100
 		if stopLossMovePct < minStopLossMovePct {
 			return fmt.Errorf("❌ [RISK CONTROL] Stop-loss distance %.2f%% below minimum %.2f%% for %s",
@@ -2381,14 +3115,13 @@ func (at *AutoTrader) validateOpenDecision(decision *kernel.Decision, currentPri
 	return nil
 }
 
+// effectiveMinOpenConfidence is the strategy's min_confidence as configured
+// (#77: the former hunter_v7 cap at 70 overrode the owner's value).
 func (at *AutoTrader) effectiveMinOpenConfidence(configured int) int {
-	if configured <= 0 {
-		return configured
-	}
-	if at.isHunterV7Strategy() && configured > 70 {
-		return 70
-	}
-	return configured
+	// #105 / AUD-B4: the same resolver function as the kernel validator and
+	// prompt (configured value, else the documented 60).
+	floor, _ := store.ResolveMinConfidence(configured)
+	return floor
 }
 
 // getSideFromAction converts order action to side (BUY/SELL)
@@ -2401,4 +3134,41 @@ func getSideFromAction(action string) string {
 	default:
 		return "BUY"
 	}
+}
+
+// splitPosKey splits a protection key "SYMBOL_side".
+func splitPosKey(posKey string) (string, string, bool) {
+	i := strings.LastIndex(posKey, "_")
+	if i <= 0 || i == len(posKey)-1 {
+		return "", "", false
+	}
+	return posKey[:i], posKey[i+1:], true
+}
+
+// positionLeverage reads a position's leverage (#93 / AUD-D2). Exchanges
+// report it as float64 (Binance, parsed), int (Gate) or a string. A value
+// <= 0 or missing is unknown: the protector's default leverage is used and a
+// warning is logged, so ROE rules (hard loss, TP0, givebacks, profit floor)
+// are never switched off by a zero ROE.
+func positionLeverage(pos map[string]interface{}, def int, symbol, side string) int {
+	lev := 0.0
+	switch v := pos["leverage"].(type) {
+	case float64:
+		lev = v
+	case float32:
+		lev = float64(v)
+	case int:
+		lev = float64(v)
+	case int64:
+		lev = float64(v)
+	case int32:
+		lev = float64(v)
+	case string:
+		lev, _ = strconv.ParseFloat(strings.TrimSpace(v), 64)
+	}
+	if lev <= 0 {
+		logger.Warnf("⚠ Protector: %s %s reports leverage %v; treating it as unknown and using the default %dx", symbol, side, pos["leverage"], def)
+		return def
+	}
+	return int(math.Round(lev))
 }
