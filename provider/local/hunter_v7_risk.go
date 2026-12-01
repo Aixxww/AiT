@@ -34,6 +34,15 @@ func StampV7RegimeAgainstDirection(sig *V7SignalOutput) bool {
 	return true
 }
 
+// U27 directional-extension risk tags. Unlike do_not_market_chase (which
+// hard-blocks in several guards), these only price the extension into the
+// risk score and surface in the payload; the kernel's extension stamp uses
+// them to route late-stage EXECUTABLE candidates to conditional entry.
+const (
+	V7RiskTagExtensionMove24h    = "extension_move_24h"
+	V7RiskTagExtensionEMAStretch = "extension_ema_stretch"
+)
+
 // AssessV7Risk computes the risk score for a signal output.
 func AssessV7Risk(sig *V7SignalOutput, ctx *V7SymbolContext) float64 {
 	var risk float64
@@ -106,6 +115,46 @@ func AssessV7Risk(sig *V7SignalOutput, ctx *V7SymbolContext) float64 {
 		if oiDelta > 30 {
 			risk += 15
 			sig.RiskTags = append(sig.RiskTags, "oi_anomaly")
+		}
+	}
+
+	// 8. Directional extension risk (U27). Section 1 only starts pricing
+	// |Change24h| above 25, so a +20..25% day scored zero extension risk
+	// (USELESSUSDT 2026-12-01: +22.9% 24h, price +13% above the 15m EMA99,
+	// risk score 0, market-chased at the local top and stopped within
+	// 21 minutes). Price the run-up in the signal's own direction and the
+	// stretch beyond the slow 15m trend line; the tags also feed the
+	// kernel's extension conditional-entry stamp and TP level cap.
+	switch sig.Direction {
+	case V7DirLong:
+		if ctx.Change24h >= 20 {
+			risk += 10
+			sig.RiskTags = append(sig.RiskTags, V7RiskTagExtensionMove24h)
+		}
+		if ctx.EMA99_15m > 0 && ctx.CurrentPrice > 0 {
+			stretch := (ctx.CurrentPrice - ctx.EMA99_15m) / ctx.EMA99_15m * 100
+			if stretch >= 12 {
+				risk += 20
+				sig.RiskTags = append(sig.RiskTags, V7RiskTagExtensionEMAStretch)
+			} else if stretch >= 8 {
+				risk += 10
+				sig.RiskTags = append(sig.RiskTags, V7RiskTagExtensionEMAStretch)
+			}
+		}
+	case V7DirShort:
+		if ctx.Change24h <= -20 {
+			risk += 10
+			sig.RiskTags = append(sig.RiskTags, V7RiskTagExtensionMove24h)
+		}
+		if ctx.EMA99_15m > 0 && ctx.CurrentPrice > 0 {
+			stretch := (ctx.EMA99_15m - ctx.CurrentPrice) / ctx.EMA99_15m * 100
+			if stretch >= 12 {
+				risk += 20
+				sig.RiskTags = append(sig.RiskTags, V7RiskTagExtensionEMAStretch)
+			} else if stretch >= 8 {
+				risk += 10
+				sig.RiskTags = append(sig.RiskTags, V7RiskTagExtensionEMAStretch)
+			}
 		}
 	}
 

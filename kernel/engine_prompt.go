@@ -199,6 +199,9 @@ func (e *StrategyEngine) BuildSystemPrompt(accountEquity float64, variant string
 	}
 	sb.WriteString("- `hold` and `wait` are no-op actions: they do not change stop-loss, take-profit, leverage, or position size. If profit protection requires action, output a risk-reducing `close_long`/`close_short`; otherwise output `hold` without claiming that stops were tightened.\n")
 	sb.WriteString("- Position management for an OPEN position: `update_stop_loss` (requires `stop_loss`; may tighten the planned stop or move it into profit, but the backend rejects a stop wider than the original plan), `update_take_profit` (requires `take_profit`), `partial_close` (requires `close_ratio`: the fraction of the position to close, between 0 and 1). These act on the symbol's open position and are validated against the live mark; an invalid level is rejected, not adjusted.\n")
+	sb.WriteString("- Extension risk tags (`extension_move_24h`, `extension_ema_stretch`) mark a late-stage move that is already extended in the signal's direction. A candidate whose execution contract shows `conditional_source` = `extension_late_stage` is NOT a market entry: an approved open registers as a pending entry that fills only on a closed bar beyond `trigger_price` (a fresh leg), so set `stop_loss` / `take_profit` geometry relative to `trigger_price`. For any extension-tagged candidate, do not price `take_profit` beyond `swing_high` (long) or `swing_low` (short) unless the live price has already reclaimed that level: it was tested and rejected once, and the backend caps the take-profit at `tp_level_cap` when one is set.\n")
+	sb.WriteString("- Path comparison (binding for every open): weigh the continuation path against the failure path — state which is more likely from here and the single fact that decides it — and address the strongest contrary evidence in the payload (an extreme RSI, a failed or unreclaimed swing high/low, `no_new_high` / `no_new_low` printing against the direction on the entry timeframe, crowded positioning) instead of only listing confirmations. If the failure path named in `why_this_could_fail` is already visible in the current data — price rejecting or stalling at the named level, momentum rolling over — do not open at market: wait, or use a conditional entry whose trigger first invalidates that failure path. Naming a failure mode without weighing it does not count as risk assessment.\n")
+	sb.WriteString("- `cell_n` / `cell_win_rate_pct` / `cell_avg_fee_net_r` (when present) are the recorded fee-net track record of this candidate's own signal cell (same setup, direction and stage): the base rate for this exact idea. A negative `cell_avg_fee_net_r` is contrary evidence — it raises the bar for a market open and favours waiting or a conditional entry. Absent cell fields mean the cell is unproven, not that it is good.\n")
 	if strings.EqualFold(e.config.CoinSource.SourceType, "hunter_v7") {
 		sb.WriteString("- `blocked_reason_code` (REQUIRED when action is `wait`): one of `entry_not_in_zone`, `rr_insufficient`, `confirmation_missing`, `oi_too_low`, `funding_crowded`, `account_risk`, `backend_guard_risk`, `no_reviewable_candidate`. Do NOT use free-text reasoning to replace this field.\n")
 		sb.WriteString("- `no_reviewable_candidate` is valid ONLY when Tier Summary has EXECUTABLE=0 and REVIEWABLE=0. If any EXECUTABLE/REVIEWABLE exists, use the real blocker such as `entry_not_in_zone`, `rr_insufficient`, `confirmation_missing`, or `backend_guard_risk`.\n")
@@ -926,6 +929,7 @@ func (e *StrategyEngine) hunterV7PromptItems(ctx *Context, positionSymbols map[s
 		coin.V7ExecutionTier = tier
 		coin.V7TierReason = reason
 		hunterV7SyncLadderReboundConditionalStamp(&coin, geometry)
+		hunterV7SyncExtensionConditionalStamp(&coin, geometry)
 		coin.V7RRVerdict = nil
 		if isHunterV7RRInfeasibleReason(reason) {
 			cycleNum := ctx.CallCount
@@ -948,6 +952,9 @@ func (e *StrategyEngine) hunterV7PromptItems(ctx *Context, positionSymbols map[s
 		coin.V7ExecutionTier = tier
 		coin.V7TierReason = reason
 		hunterV7SyncLadderReboundConditionalStamp(&coin, geometry)
+		hunterV7SyncExtensionConditionalStamp(&coin, geometry)
+		hunterV7ApplyExtensionLevels(&coin)
+		e.hunterV7ApplyCellStats(&coin)
 		// U13: record prompt-final counter-trend market-open veto verdict for
 		// open-reviewable non-stamped candidates (same stage+reason pattern as
 		// U1 RR verdicts). Absent/unknown markers are treated as non-counter-trend

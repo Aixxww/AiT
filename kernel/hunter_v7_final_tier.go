@@ -126,11 +126,21 @@ func (e *StrategyEngine) finalizeHunterV7Tiers(ctx *Context, positionSymbols map
 		// F5: preserve HEAD stamping semantics for #162/T2 and all non-ladder
 		// candidates; write back conditional fields ONLY for U11 ladder rebound
 		// candidates whose stale stamp may have been cleared at prompt-final.
-		if c.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback {
+		// U27: the extension late-stage stamp is synced at prompt-final under
+		// the same rule, so it writes back under the same condition.
+		if c.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback ||
+			c.V7ConditionalSource == store.LifecycleEntrySourceExtensionLateStage {
 			c.V7ConditionalEntry = it.Coin.V7ConditionalEntry
 			c.V7ConditionalSource = it.Coin.V7ConditionalSource
 			c.V7TriggerPrice = it.Coin.V7TriggerPrice
 		}
+		// U27: swing extremes and the TP level cap are computed at prompt
+		// build (timeframe facts live there); write them back so decision
+		// hydration and the execution guard read the same values the
+		// prompt rendered.
+		c.V7SwingHigh = it.Coin.V7SwingHigh
+		c.V7SwingLow = it.Coin.V7SwingLow
+		c.V7TPLevelCap = it.Coin.V7TPLevelCap
 	}
 	ctx.CandidateCoins = coins
 	ctx.hunterV7Final = &hunterV7FinalTiers{items: items}

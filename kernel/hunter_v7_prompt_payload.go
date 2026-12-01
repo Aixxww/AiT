@@ -49,7 +49,20 @@ type V7PromptPayload struct {
 	FirstExitR          float64 `json:"first_exit_r,omitempty"`
 	FirstExitRule       string  `json:"first_exit_rule,omitempty"`
 	FirstExitWindowMin  float64 `json:"first_exit_window_min,omitempty"`
-	TP0DistancePct      float64 `json:"tp0_distance_pct,omitempty"`
+	// SwingHigh / SwingLow / TPLevelCap (U27): recent swing extremes and
+	// the failed-swing take-profit level cap for extension-tagged
+	// candidates. Stamped by the engine (hunterV7ApplyExtensionLevels via
+	// the payload stamp), not by buildHunterV7PromptPayload.
+	SwingHigh           float64 `json:"swing_high,omitempty"`
+	SwingLow            float64 `json:"swing_low,omitempty"`
+	TPLevelCap          float64 `json:"tp_level_cap,omitempty"`
+	// CellN / CellWinRatePct / CellAvgFeeNetR (U28): the candidate cell's
+	// recorded fee-net track record (base rate), stamped from the
+	// injected cell-stats provider. Absent = cell unproven.
+	CellN          int      `json:"cell_n,omitempty"`
+	CellWinRatePct *float64 `json:"cell_win_rate_pct,omitempty"`
+	CellAvgFeeNetR *float64 `json:"cell_avg_fee_net_r,omitempty"`
+	TP0DistancePct float64  `json:"tp0_distance_pct,omitempty"`
 	MoveStopToBreakeven bool    `json:"move_stop_to_breakeven,omitempty"`
 	PositionSizeHint    string  `json:"position_size_hint,omitempty"`
 	// ExecutionContract is the machine-derived permission envelope.  It keeps
@@ -115,6 +128,12 @@ func buildHunterV7PromptPayload(coin CandidateCoin) V7PromptPayload {
 		RiskTags:              riskTags,
 		RequiredConfirmations: coin.V7RequiredConfirms,
 		ConfirmationSummary:   coin.V7ConfirmSummary,
+		SwingHigh:             coin.V7SwingHigh,
+		SwingLow:              coin.V7SwingLow,
+		TPLevelCap:            coin.V7TPLevelCap,
+		CellN:                 hunterV7CellN(coin),
+		CellWinRatePct:        hunterV7CellWinRatePtr(coin),
+		CellAvgFeeNetR:        hunterV7CellAvgFeeNetRPtr(coin),
 		ExecutionGeometry:     buildHunterV7ExecutionGeometry(coin),
 		LivePriceTiming:       hunterV7ResolveLivePriceTiming(coin),
 		TP0DistancePct:        hunterV7EffectiveTP0DistancePct(coin),
@@ -214,6 +233,11 @@ func buildHunterV7ExecutionContract(coin CandidateCoin) hunterV7ExecutionContrac
 			contract.ConditionalSource = store.LifecycleEntrySourceLadderReboundPullback
 			contract.ReboundState = "rebound_pending"
 			contract.ConditionalTriggerConfirm = local.V7ConfirmPullbackRejection
+			contract.LLMRole = store.V7LLMRoleDecideBeforeTrigger
+		}
+		if coin.V7ConditionalSource == store.LifecycleEntrySourceExtensionLateStage {
+			contract.ConditionalEntryMode = store.V7ConditionalModeExtensionFreshLeg
+			contract.ConditionalSource = store.LifecycleEntrySourceExtensionLateStage
 			contract.LLMRole = store.V7LLMRoleDecideBeforeTrigger
 		}
 	case coin.V7ExecutionTier == "EXECUTABLE":
@@ -330,6 +354,12 @@ type hunterV7CompactPromptView struct {
 	FirstExitR            float64                      `json:"first_exit_r,omitempty"`
 	FirstExitRule         string                       `json:"first_exit_rule,omitempty"`
 	FirstExitWindowMin    float64                      `json:"first_exit_window_min,omitempty"`
+	SwingHigh             float64                      `json:"swing_high,omitempty"`
+	SwingLow              float64                      `json:"swing_low,omitempty"`
+	TPLevelCap            float64                      `json:"tp_level_cap,omitempty"`
+	CellN                 int                          `json:"cell_n,omitempty"`
+	CellWinRatePct        *float64                     `json:"cell_win_rate_pct,omitempty"`
+	CellAvgFeeNetR        *float64                     `json:"cell_avg_fee_net_r,omitempty"`
 	ExecutionContract     hunterV7ExecutionContract    `json:"execution_contract"`
 	EntryZone             local.V7PriceZone            `json:"entry_zone"`
 	Invalidation          local.V7InvalidationRule     `json:"invalidation"`
@@ -367,6 +397,12 @@ func (p V7PromptPayload) compactView() hunterV7CompactPromptView {
 		FirstExitR:            p.FirstExitR,
 		FirstExitRule:         p.FirstExitRule,
 		FirstExitWindowMin:    p.FirstExitWindowMin,
+		SwingHigh:             p.SwingHigh,
+		SwingLow:              p.SwingLow,
+		TPLevelCap:            p.TPLevelCap,
+		CellN:                 p.CellN,
+		CellWinRatePct:        p.CellWinRatePct,
+		CellAvgFeeNetR:        p.CellAvgFeeNetR,
 		ExecutionContract:     p.ExecutionContract,
 		EntryZone:             p.EntryZone,
 		Invalidation:          p.Invalidation,

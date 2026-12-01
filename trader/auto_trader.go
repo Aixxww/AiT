@@ -547,6 +547,8 @@ func NewAutoTrader(config AutoTraderConfig, st *store.Store, userID string) (*Au
 				logger.Warnf("⚠️ [%s] Failed to persist V7 regime veto verdict (%s %s): %v", config.Name, rec.Symbol, rec.Reason, err)
 			}
 		})
+
+		strategyEngine.SetV7CellStatsProvider(newV7CellStatsProvider(st))
 	}
 
 	return &AutoTrader{
