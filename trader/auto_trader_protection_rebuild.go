@@ -116,7 +116,7 @@ func (at *AutoTrader) replaceProtectiveStop(symbol, side string, quantity, stopP
 // reprotectAfterPartial re-protects the remainder after a protector partial
 // close and reports whether the remainder had to be emergency-closed.
 func (at *AutoTrader) reprotectAfterPartial(symbol, side string, remainingQty, entryPrice, buffer float64, action protectionAction) bool {
-	return at.reprotectAfterPartialAt(symbol, side, remainingQty, entryPrice, 0, buffer, action)
+	return at.reprotectAfterPartialAt(symbol, side, remainingQty, entryPrice, 0, buffer, action, false)
 }
 
 // reprotectAfterPartialAt places the remainder's stop and keeps its
@@ -130,8 +130,8 @@ func (at *AutoTrader) reprotectAfterPartial(symbol, side string, remainingQty, e
 //
 // A failed take-profit is logged, not fatal: the stop protects the
 // remainder, as at open.
-func (at *AutoTrader) reprotectAfterPartialAt(symbol, side string, remainingQty, entryPrice, markPrice, buffer float64, action protectionAction) bool {
-	closedAll, err := at.rebuildProtectionStopsAt(symbol, side, remainingQty, entryPrice, markPrice, buffer)
+func (at *AutoTrader) reprotectAfterPartialAt(symbol, side string, remainingQty, entryPrice, markPrice, buffer float64, action protectionAction, deferBreakeven bool) bool {
+	closedAll, err := at.rebuildProtectionStopsAt(symbol, side, remainingQty, entryPrice, markPrice, buffer, deferBreakeven)
 	if err != nil {
 		logger.Errorf("⚠ Protection rebuild after %s close (%s %s): %v", action, symbol, side, err)
 	}

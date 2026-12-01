@@ -165,12 +165,15 @@ func TestU14F31TakeProfitReplacedForTheRemainder(t *testing.T) {
 	if closedAll || err != nil {
 		t.Fatalf("tp0: %v %v", closedAll, err)
 	}
-	if v.tp != 104 || v.stop != 100.1 || v.qty != 6.5 {
+	// U29: TP0 closes 20% (was 35%), so the remainder is 8 of 10. This
+	// fixture carries no planned TP1, so the breakeven rebuild still
+	// applies at TP0.
+	if v.tp != 104 || v.stop != 100.1 || v.qty != 8 {
 		t.Fatalf("after TP0: tp %.4f stop %.4f qty %.4f orders %v", v.tp, v.stop, v.qty, v.orders)
 	}
 	// #93 / AUD-D5: only stops are replaced; the resting take-profit is
 	// never cancelled, so it is not re-placed either.
-	want := []string{"close 3.5@100.9", "cancel side stops", "stop 100.1"}
+	want := []string{"close 2@100.9", "cancel side stops", "stop 100.1"}
 	if !reflect.DeepEqual(v.orders, want) {
 		t.Fatalf("orders = %v, want %v", v.orders, want)
 	}

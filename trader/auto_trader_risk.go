@@ -462,7 +462,17 @@ func (at *AutoTrader) executeProtectionActionWith(e *protectorEngine, symbol, si
 	if err := at.closeProtectedPosition(symbol, side, closeQty, string(action)); err != nil {
 		return false, err
 	}
-	return at.reprotectAfterPartialAt(symbol, side, quantity-closeQty, entryPrice, markPrice, buffer, action), nil
+	// U29: a TP0 partial on a planned-TP position whose TP1 is still
+	// ahead does not raise the remainder's stop to breakeven; the stop
+	// is re-placed at the currently active level, resized.
+	deferBreakeven := false
+	if action == protectionTP0 {
+		if st := at.protectionStateFor(symbol, side); st != nil && st.PlannedTP1 > 0 && !st.TP1Done {
+			deferBreakeven = true
+			logger.Infof("  🛡 [PROTECTOR] %s %s breakeven rebuild deferred until TP1 (U29)", symbol, side)
+		}
+	}
+	return at.reprotectAfterPartialAt(symbol, side, quantity-closeQty, entryPrice, markPrice, buffer, action, deferBreakeven), nil
 }
 
 func (at *AutoTrader) protectionCloseQuantity(quantity, markPrice, ratio float64) (float64, bool) {
@@ -497,7 +507,7 @@ func (at *AutoTrader) minProtectionCloseNotionalWith(e *protectorEngine) float64
 // the position's active stop when that is more protective (F29: never
 // loosen), and records the placed stop in the protection state.
 func (at *AutoTrader) rebuildProtectionStopsWithBuffer(symbol, side string, remainingQty, entryPrice, buffer float64) (bool, error) {
-	return at.rebuildProtectionStopsAt(symbol, side, remainingQty, entryPrice, 0, buffer)
+	return at.rebuildProtectionStopsAt(symbol, side, remainingQty, entryPrice, 0, buffer, false)
 }
 
 // rebuildProtectionStopsAt places the remainder's stop after a partial.
@@ -509,12 +519,20 @@ func (at *AutoTrader) rebuildProtectionStopsWithBuffer(symbol, side string, rema
 //   - #93 / AUD-D5: only stops are cancelled and replaced; the side's
 //     take-profit is never cancelled here (reprotectAfterPartialAt re-places
 //     one only when none is open).
-func (at *AutoTrader) rebuildProtectionStopsAt(symbol, side string, remainingQty, entryPrice, markPrice, buffer float64) (bool, error) {
+func (at *AutoTrader) rebuildProtectionStopsAt(symbol, side string, remainingQty, entryPrice, markPrice, buffer float64, deferBreakeven bool) (bool, error) {
 	if remainingQty <= 0 {
 		return false, nil
 	}
 	state := at.protectionStateFor(symbol, side)
-	stopPrice := rebuildStop(state, side, entryPrice, buffer)
+	stopPrice := partialRebuildStopPrice(state, side, entryPrice, buffer, deferBreakeven)
+	if deferBreakeven && markPrice > 0 && !isStopOnProtectiveSide(side, stopPrice, markPrice) {
+		// U29: the kept stop has already been crossed by the mark; the
+		// exchange-side stop is the one that should have fired. Leave
+		// it in place rather than clamping to the mark (which would
+		// tighten the runner out) or closing the remainder.
+		logger.Infof("  🛡 [PROTECTOR] %s %s breakeven deferred (U29): kept stop %.8f is on the wrong side of mark %.8f; leaving the existing stop in place", symbol, side, stopPrice, markPrice)
+		return false, nil
+	}
 	if markPrice > 0 && !isStopOnProtectiveSide(side, stopPrice, markPrice) {
 		clamped, ok := clampStopToProtectiveSide(side, markPrice, buffer)
 		if !ok {
