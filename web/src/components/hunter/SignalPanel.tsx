@@ -429,6 +429,13 @@ function EvidenceStrip({
     value === undefined || !Number.isFinite(value)
       ? null
       : `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`
+  // funding_rate arrives as a raw fraction (0.0001 = 0.01%), unlike the
+  // percent-denominated change fields above: convert before formatting,
+  // 3 decimals so the common 0.005% baseline stays visible (U32).
+  const fundingPct = (value?: number) =>
+    value === undefined || !Number.isFinite(value)
+      ? null
+      : `${value >= 0 ? '+' : ''}${(value * 100).toFixed(3)}%`
   if (!derivative && !price && reasons.length === 0) return null
   return (
     <div className="space-y-1.5 rounded border border-border/50 bg-surface/20 px-2.5 py-2">
@@ -442,7 +449,7 @@ function EvidenceStrip({
         {metric('ΔOI 4h', percent(derivative?.oi_change_4h))}
         {metric(
           t('v7Signals.colFunding', language),
-          percent(derivative?.funding_rate)
+          fundingPct(derivative?.funding_rate)
         )}
         {metric(
           'LSR',
@@ -525,6 +532,11 @@ function StructureMonitor({
     value === undefined || !Number.isFinite(value)
       ? '--'
       : `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`
+  // funding_rate is a raw fraction (0.0001 = 0.01%): convert first (U32).
+  const fundingPct = (value?: number) =>
+    value === undefined || !Number.isFinite(value)
+      ? '--'
+      : `${value >= 0 ? '+' : ''}${(value * 100).toFixed(3)}%`
   const oi = (value?: number) =>
     value === undefined || value <= 0
       ? '--'
@@ -597,7 +609,7 @@ function StructureMonitor({
                     {pct(derivative?.oi_change_1h)}
                   </td>
                   <td className="px-3 py-2 text-right">
-                    {pct(derivative?.funding_rate)}
+                    {fundingPct(derivative?.funding_rate)}
                   </td>
                   <td className="px-3 py-2 text-right">
                     {derivative?.lsr_newest?.toFixed(2) ?? '--'}
