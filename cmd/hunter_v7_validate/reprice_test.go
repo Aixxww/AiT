@@ -127,6 +127,15 @@ func TestPromptSymbolsUnion(t *testing.T) {
 func TestBuildPromptShowsRepricedPrice(t *testing.T) {
 	now := time.Now()
 	snap := repriceFixture(now)
+	// The shared assembly gate rejects candidates with liquidity < 50
+	// (liquidity_lt_50) and a REJECTED candidate is never rendered with a
+	// price block, so the fixture symbol must carry realistic liquidity
+	// inputs; without them AssessLiquidityScore reads the bare snapshot
+	// as illiquid and this test's premise (a shown candidate) collapses.
+	kss := snap.Symbols["KUSDT"]
+	kss.QuoteVolume24h = 60_000_000
+	kss.OI = 6_000_000
+	kss.TradeCount24h = 200_000
 	sig := (&local.V7T2Signal{Symbol: "KUSDT", Direction: "LONG", SetupType: "momentum_continuation_long", Status: "ARMED",
 		Score: 90, Trigger: 100, Entry: 100, Stop: 98, Target1: 103.6, Target2: 106, Reasons: []string{"t2_test"}}).ToV7SignalOutputWithLifecycle("", "ARMED")
 	local.ApplyV7T2ContractFields(&sig, snap)
