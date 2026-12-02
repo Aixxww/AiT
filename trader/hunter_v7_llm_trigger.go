@@ -1,12 +1,14 @@
 package trader
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
 	"strings"
 	"time"
 
+	"github.com/Aixxww/AiT/datafetch"
 	"github.com/Aixxww/AiT/kernel"
 	"github.com/Aixxww/AiT/logger"
 	"github.com/Aixxww/AiT/market"
@@ -55,6 +57,41 @@ type resolvedLLMTrigger struct {
 	invalidation float64
 	triggerMode  string
 	expiresBars  int
+	// U36': set when the F1 wrong-side check was resolved by clamping the
+	// trigger onto the refreshed live price (deviation <= 0.1%).
+	wrongSideClamped      bool
+	wrongSideDeviationPct float64
+}
+
+// hunterV7WrongSideClampMaxDeviationPct bounds U36' stage 2: after a REST
+// micro-refresh, a close-through trigger whose refreshed live price still
+// sits on the wrong side by at most this percentage (same order as the U31
+// band clamp) is registered with the trigger clamped onto the refreshed
+// live price instead of being voided. Larger deviations stay refused.
+const hunterV7WrongSideClampMaxDeviationPct = 0.1
+
+// llmTriggerWrongSideError is the F1 wrong-side rejection. It carries the
+// measured deviation so the registration caller can decide whether a REST
+// micro-refresh revalidation (U36' stage 1) is warranted, and so audits can
+// accumulate wrong_side_deviation_pct samples from the error text alone.
+type llmTriggerWrongSideError struct {
+	Side         string
+	TriggerPrice float64
+	LivePrice    float64
+	DeviationPct float64
+}
+
+func (e *llmTriggerWrongSideError) Error() string {
+	return fmt.Sprintf("trigger_price %.8f is on the wrong side of live price %.8f for %s close-through trigger (wrong_side_deviation_pct=%.4f%%)", e.TriggerPrice, e.LivePrice, e.Side, e.DeviationPct)
+}
+
+// hunterV7WrongSideDeviationPct measures how far past the trigger the live
+// price sits, as a percentage of the trigger price.
+func hunterV7WrongSideDeviationPct(triggerPrice, livePrice float64) float64 {
+	if !(triggerPrice > 0) {
+		return 0
+	}
+	return math.Abs(livePrice-triggerPrice) / triggerPrice * 100
 }
 
 const (
@@ -156,6 +193,19 @@ func hunterV7PullbackModeConfirmCode(side, code string) bool {
 //   - Continuation LONG:  [rawLower, rawUpper + 0.35*ATR15m]
 //   - Non-continuation or missing ATR15m: [rawLower, rawUpper] (fail-closed)
 func validateHunterV7LLMTrigger(ctx *kernel.Context, candidate *kernel.CandidateCoin, decision *kernel.Decision, side string) (resolvedLLMTrigger, error) {
+	return validateHunterV7LLMTriggerAtPrice(ctx, candidate, decision, side, 0, false)
+}
+
+// validateHunterV7LLMTriggerAtPrice is validateHunterV7LLMTrigger with an
+// optional live-price override obtained from a REST micro-refresh (U36'
+// stage 1). When refreshed is true, an F1 wrong-side miss no larger than
+// hunterV7WrongSideClampMaxDeviationPct is resolved by clamping the trigger
+// onto the refreshed live price (stage 2) instead of refusing; the
+// confirmation semantics of the registered entry are unchanged (a
+// confirmation-coded entry still needs its closed confirmation bar through
+// the clamped trigger). Without refreshed, any wrong-side miss refuses with
+// a *llmTriggerWrongSideError carrying the measured deviation.
+func validateHunterV7LLMTriggerAtPrice(ctx *kernel.Context, candidate *kernel.CandidateCoin, decision *kernel.Decision, side string, livePriceOverride float64, refreshed bool) (resolvedLLMTrigger, error) {
 	if candidate == nil || decision == nil || decision.Trigger == nil {
 		return resolvedLLMTrigger{}, fmt.Errorf("missing trigger object")
 	}
@@ -204,6 +254,9 @@ func validateHunterV7LLMTrigger(ctx *kernel.Context, candidate *kernel.Candidate
 	// F5: fail closed when no real market livePrice is available (never fall
 	// back to LLM-controlled decision.Price or skip checks on 0).
 	livePrice := llmTriggerLivePrice(ctx, candidate, decision)
+	if livePriceOverride > 0 && !math.IsNaN(livePriceOverride) && !math.IsInf(livePriceOverride, 0) {
+		livePrice = livePriceOverride
+	}
 	if !(livePrice > 0) {
 		return resolvedLLMTrigger{}, fmt.Errorf("missing live market price for conditional trigger validation")
 	}
@@ -286,9 +339,23 @@ func validateHunterV7LLMTrigger(ctx *kernel.Context, candidate *kernel.Candidate
 	// triggers (both Situation (a) closed-bar codes and Situation (b)
 	// close-through live_price_in_entry_zone): livePrice must be on the
 	// approaching side so a 1m close cannot fire immediately on the wrong side.
+	// U36': on a refreshed live price, a miss within
+	// hunterV7WrongSideClampMaxDeviationPct is clamped onto the live price
+	// instead of refused (the snapshot price can lag the market by more than
+	// the miss itself; observed live: 0.02%). The invalidation / take-profit
+	// geometry checks below still run against the clamped trigger.
+	wrongSideClamped := false
+	wrongSideDeviationPct := 0.0
 	if triggerMode == "" {
 		if (side == "short" && livePrice < triggerPrice) || (side == "long" && livePrice > triggerPrice) {
-			return resolvedLLMTrigger{}, fmt.Errorf("trigger_price %.8f is on the wrong side of live price %.8f for %s close-through trigger", triggerPrice, livePrice, side)
+			devPct := hunterV7WrongSideDeviationPct(triggerPrice, livePrice)
+			if refreshed && devPct <= hunterV7WrongSideClampMaxDeviationPct {
+				triggerPrice = livePrice
+				wrongSideClamped = true
+				wrongSideDeviationPct = devPct
+			} else {
+				return resolvedLLMTrigger{}, &llmTriggerWrongSideError{Side: side, TriggerPrice: triggerPrice, LivePrice: livePrice, DeviationPct: devPct}
+			}
 		}
 	}
 
@@ -312,12 +379,14 @@ func validateHunterV7LLMTrigger(ctx *kernel.Context, candidate *kernel.Candidate
 	}
 
 	return resolvedLLMTrigger{
-		situation:    situation,
-		code:         code,
-		triggerPrice: triggerPrice,
-		invalidation: inval,
-		triggerMode:  triggerMode,
-		expiresBars:  tr.ExpiresInBars,
+		situation:             situation,
+		code:                  code,
+		triggerPrice:          triggerPrice,
+		invalidation:          inval,
+		triggerMode:           triggerMode,
+		expiresBars:           tr.ExpiresInBars,
+		wrongSideClamped:      wrongSideClamped,
+		wrongSideDeviationPct: wrongSideDeviationPct,
 	}, nil
 }
 
@@ -537,6 +606,39 @@ func (at *AutoTrader) evaluateHunterV7LLMTriggerRemainingChecks(ctx *kernel.Cont
 	return nil
 }
 
+// revalidateLLMTriggerAfterRefresh implements U36' stage 1 for
+// handleHunterV7LLMTriggerDecision: when validation against the cycle
+// snapshot price refused with an F1 wrong-side error, refresh the symbol
+// snapshot through the U31 REST micro-refresh mechanism (one retry, shared
+// timeout budget) and revalidate against the refreshed live price.
+// attempted=false means firstErr was not a wrong-side refusal and stands
+// untouched. When the refresh itself is unavailable or fails, the original
+// snapshot-price refusal stands (its error text already carries the
+// wrong_side_deviation_pct sample).
+func (at *AutoTrader) revalidateLLMTriggerAfterRefresh(ctx *kernel.Context, candidate *kernel.CandidateCoin, d *kernel.Decision, side string, firstErr error) (resolvedLLMTrigger, error, bool) {
+	var wsErr *llmTriggerWrongSideError
+	if !errors.As(firstErr, &wsErr) {
+		return resolvedLLMTrigger{}, firstErr, false
+	}
+	se := at.snapshotEngine
+	if se == nil && at.strategyEngine != nil {
+		se = at.strategyEngine.GetSnapshotEngine()
+	}
+	if se == nil {
+		return resolvedLLMTrigger{}, firstErr, true
+	}
+	refreshCtx, cancel := context.WithTimeout(context.Background(), hunterV7RESTRefreshTimeout)
+	defer cancel()
+	refreshed, err := refreshSymbolSnapshotWithRetry(refreshCtx, func(rctx context.Context) (*datafetch.SymbolSnapshot, error) {
+		return se.RefreshSymbolSnapshot(rctx, d.Symbol, datafetch.FastKlineIntervals, false)
+	})
+	if err != nil || refreshed == nil || !(refreshed.Price > 0) || math.IsNaN(refreshed.Price) || math.IsInf(refreshed.Price, 0) {
+		return resolvedLLMTrigger{}, firstErr, true
+	}
+	res, rerr := validateHunterV7LLMTriggerAtPrice(ctx, candidate, d, side, refreshed.Price, true)
+	return res, rerr, true
+}
+
 // handleHunterV7LLMTriggerDecision processes an open_long/open_short decision
 // carrying a non-nil trigger object on a non-stamped Hunter v7 candidate.
 // It never opens at market: it either registers a pending conditional entry
@@ -560,6 +662,32 @@ func (at *AutoTrader) handleHunterV7LLMTriggerDecision(ctx *kernel.Context, d *k
 
 	// 2. Validate trigger semantics (two P1-3 situations) and trigger_price geometry.
 	res, trigErr := validateHunterV7LLMTrigger(ctx, candidate, d, side)
+	if trigErr != nil {
+		// U36' stage 1: an F1 wrong-side refusal may be an artefact of the
+		// cycle snapshot price lagging the market (observed live: AKE cycle
+		// 201 missed by 0.02%, LIGHT cycle 200 by 0.64%). Refresh the symbol
+		// snapshot once and revalidate against the refreshed live price
+		// before the refusal stands; stage 2/3 then apply inside the
+		// revalidation. Any other refusal is left untouched.
+		if refreshedRes, refreshedErr, attempted := at.revalidateLLMTriggerAfterRefresh(ctx, candidate, d, side, trigErr); attempted {
+			if refreshedErr == nil {
+				var firstWSErr *llmTriggerWrongSideError
+				snapshotDevPct := 0.0
+				if errors.As(trigErr, &firstWSErr) {
+					snapshotDevPct = firstWSErr.DeviationPct
+				}
+				clampNote := ""
+				if refreshedRes.wrongSideClamped {
+					clampNote = fmt.Sprintf(" (stage 2: trigger clamped onto refreshed live price, refreshed wrong_side_deviation_pct=%.4f%%)", refreshedRes.wrongSideDeviationPct)
+				}
+				logger.Infof("  🛠 [HUNTER V7 U36] %s %s wrong-side refusal revalidated after REST micro-refresh (snapshot wrong_side_deviation_pct=%.4f%%); registering with trigger %.8f%s", d.Symbol, d.Action, snapshotDevPct, refreshedRes.triggerPrice, clampNote)
+				if record != nil {
+					record.ExecutionLog = append(record.ExecutionLog, fmt.Sprintf("🛠 %s %s U36 revalidated after REST refresh (snapshot wrong_side_deviation_pct=%.4f%%), trigger %.8f%s", d.Symbol, d.Action, snapshotDevPct, refreshedRes.triggerPrice, clampNote))
+				}
+			}
+			res, trigErr = refreshedRes, refreshedErr
+		}
+	}
 	if trigErr != nil {
 		actionRecord.BlockedReasonCode = store.V7BlockedReasonLLMTriggerInvalid
 		actionRecord.ConditionalRerouteSource = store.LifecycleEntrySourceLLMTriggerConditional
