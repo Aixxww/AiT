@@ -108,6 +108,10 @@ type ProtectorConfig struct {
 	GivebackCloseRatio          float64 `json:"giveback_close_ratio,omitempty"`
 	BreakevenBufferFrac         float64 `json:"breakeven_buffer_frac,omitempty"`
 	GivebackBreakevenBufferFrac float64 `json:"giveback_breakeven_buffer_frac,omitempty"`
+	// GivebackShadowDisabled turns off the U37 giveback shadow evaluation
+	// (candidate R-based giveback rules evaluated on live positions,
+	// log-only, never executed). Default (false) = shadow on.
+	GivebackShadowDisabled bool `json:"giveback_shadow_disabled,omitempty"`
 	// MinCloseNotional (USDT) applies when RiskControl.MinPositionSize is 0.
 	MinCloseNotional float64 `json:"min_close_notional,omitempty"`
 

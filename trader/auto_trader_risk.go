@@ -73,6 +73,11 @@ type positionProtectionState struct {
 	// U14 log-once flags.
 	levelsLogged       bool
 	rUnavailableLogged bool
+	// U37: giveback shadow candidates that already fired for this
+	// position (candidate ID -> true). Runtime-only: after a restart a
+	// candidate may fire once more; the audit dedupes by
+	// (symbol, side, opened_at, candidate).
+	givebackShadowFired map[string]bool
 }
 
 // protectionNow is the clock used by the position protector. It is a variable
