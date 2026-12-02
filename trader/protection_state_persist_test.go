@@ -65,6 +65,25 @@ func TestProtectionStateSurvivesRestart(t *testing.T) {
 	}
 }
 
+// U33: a protection action that closes the whole position (e.g. a
+// giveback_close whose remainder is emergency-closed after a failed
+// stop rebuild, BILL 2026-12-02) must still persist its done-flag
+// on the lifecycle row before the in-memory state is dropped.
+func TestProtectionStatePersistsDoneFlagWhenPositionClosesFully(t *testing.T) {
+	st := newLifecycleStore(t)
+	v := newProtectorSimVenue("AAAUSDT", "long", 100, 10, 10, 98, 104)
+	at := persistTrader(t, st, v)
+	at.getOrCreateProtectionState("AAAUSDT_long", 10, 2.0, time.Now())
+	at.markProtectionAction("AAAUSDT_long", protectionGivebackClose, true)
+	if _, ok := at.protectionState["AAAUSDT_long"]; ok {
+		t.Fatal("in-memory state must be dropped once the position is fully closed")
+	}
+	rows := lifecycleRowsFor(t, st, "r1")
+	if len(rows) != 1 || !rows[0].GivebackDone {
+		t.Fatalf("giveback flag lost on full close: %+v", rows)
+	}
+}
+
 // A new open gets its own row: closing and reopening does not inherit flags.
 func TestProtectionStateNewOpenStartsClean(t *testing.T) {
 	st := newLifecycleStore(t)
