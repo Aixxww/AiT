@@ -280,11 +280,19 @@ func TestU13_CounterTrendExecutableViaConditionalPaths(t *testing.T) {
 			t.Fatalf("expected 1 pending entry, got %d", len(at.pendingConditionalEntries()))
 		}
 
-		// Now simulate a completed 1m candle closing through trigger 101.0: conditional fire must execute!
-		tFire := t0.Add(2 * time.Minute)
+		// Now simulate a completed 5m candle closing through trigger 101.0: conditional fire must execute!
+		tFire := t0.Add(5 * time.Minute)
 		at.conditional.bars = func(string) []datafetch.Kline {
 			return []datafetch.Kline{
 				u11Bar(t0.Add(30*time.Second), time.Minute, 100.5, 101.2, 100.4, firePx),
+				u11Bar(t0.Add(2*time.Minute), time.Minute, 100.8, 101.1, 100.5, 100.9),
+				u11Bar(t0.Add(3*time.Minute), time.Minute, 100.9, 101.15, 100.6, 101.0),
+				u11Bar(t0.Add(4*time.Minute), time.Minute, 101.0, 101.2, 100.7, firePx),
+			}
+		}
+		at.conditional.barsByTF = func(string, string) []datafetch.Kline {
+			return []datafetch.Kline{
+				u11Bar(t0, 5*time.Minute, 100.5, 101.2, 100.4, firePx),
 			}
 		}
 		at.conditional.latest = func(string) *datafetch.SymbolSnapshot {

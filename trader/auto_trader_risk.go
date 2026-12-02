@@ -2753,6 +2753,9 @@ func applyHunterV7RiskSizingPolicy(candidate *kernel.CandidateCoin, decision *ke
 	if containsStringValue(tags, "execution_stop_tightened") {
 		apply(0.50, 10, "execution_stop_tightened")
 	}
+	if containsStringValue(tags, "c5b_vertical_extension") {
+		apply(0.50, 0, "c5b_vertical_extension") // U35 C5b': vertical-extension fire cap
+	}
 	if containsStringValue(tags, "taker_buy_borderline") {
 		apply(0.60, 0, "taker_buy_borderline")
 	}
