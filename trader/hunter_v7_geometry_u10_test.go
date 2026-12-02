@@ -72,13 +72,18 @@ func u10BuildGuardCandidate(symbol, dir, setup string, zone local.V7PriceZone, p
 			LastClose: (zone.Lower + zone.Upper) / 2,
 		}
 	}
-	stop := zone.Lower - 1.0
+	// U39: stop offset 1.0 → 1.3. At the within-band prices (±0.30
+	// beyond the zone edge) the old offset produced a 1.79–1.81%
+	// stop, which the deleted widening simulation used to lift over
+	// the 2.0% floor; honest geometry demotes those candidates
+	// before the band logic this file tests is ever reached.
+	stop := zone.Lower - 1.3
 	tp1 := zone.Upper + 4.5
 	regime := "trend_up"
 	taker := 0.58
 	trigger := zone.Upper
 	if dir == "SHORT" {
-		stop = zone.Upper + 1.0
+		stop = zone.Upper + 1.3
 		tp1 = zone.Lower - 4.5
 		regime = "trend_down"
 		taker = 0.42
@@ -454,8 +459,8 @@ func TestU10_PayloadAndGuardAgreement(t *testing.T) {
 		price  float64
 	}{
 		{"alt_ladder_short_raw_shallow_10pct", "SHALLOW1USDT", "SHORT", "open_short", "alt_ladder_breakdown_short", 100.05}, // 10% < 40%
-		{"breakdown_short_raw_shallow_20pct", "SHALLOW2USDT", "SHORT", "open_short", "breakdown_momentum_short", 100.10},   // 20% < 45%
-		{"alt_ladder_long_raw_high_90pct", "SHALLOW3USDT", "LONG", "open_long", "alt_ladder_momentum_long", 100.45},        // 90% > 72%
+		{"breakdown_short_raw_shallow_20pct", "SHALLOW2USDT", "SHORT", "open_short", "breakdown_momentum_short", 100.10},    // 20% < 45%
+		{"alt_ladder_long_raw_high_90pct", "SHALLOW3USDT", "LONG", "open_long", "alt_ladder_momentum_long", 100.45},         // 90% > 72%
 	}
 	for _, sc := range shallowCases {
 		t.Run(sc.name, func(t *testing.T) {

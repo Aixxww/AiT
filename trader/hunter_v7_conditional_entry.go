@@ -81,7 +81,7 @@ type hunterV7ConditionalState struct {
 	entryMu sync.Mutex
 	// test hooks
 	bars     func(symbol string) []datafetch.Kline
-	barsByTF func(symbol, tf string) []datafetch.Kline    // optional multi-TF bars hook (U11 pullback rejection)
+	barsByTF func(symbol, tf string) []datafetch.Kline     // optional multi-TF bars hook (U11 pullback rejection)
 	latest   func(symbol string) *datafetch.SymbolSnapshot // fire-time snapshot (AUD-C6)
 	execute  func(ctx *kernel.Context, decision *kernel.Decision, side string, record *store.DecisionAction) error
 	pinHook  func(owner string, symbols []string) // optional test hook for F9 detail pinning

@@ -391,15 +391,15 @@ type V7ExecutionTimeframeSummary struct {
 	HasEMA20          bool    `json:"has_ema20"`
 	EMA20             float64 `json:"-"`
 	CloseVsEMA20Pct   float64 `json:"close_vs_ema20_pct,omitempty"`
-	HasATR           bool    `json:"has_atr"`
-	ATRPct           float64 `json:"atr_pct,omitempty"`
-	MinStop08ATRPct  float64 `json:"min_stop_0_8atr_pct,omitempty"`
-	HasVWAP20        bool    `json:"has_vwap20"`
-	VWAP20           float64 `json:"vwap20,omitempty"`
-	CloseVsVWAP20Pct float64 `json:"close_vs_vwap20_pct,omitempty"`
-	NoNewHigh        bool    `json:"no_new_high,omitempty"`
-	NoNewLow         bool    `json:"no_new_low,omitempty"`
-	VolumeVsAvg5     float64 `json:"volume_vs_avg5,omitempty"`
+	HasATR            bool    `json:"has_atr"`
+	ATRPct            float64 `json:"atr_pct,omitempty"`
+	MinStop08ATRPct   float64 `json:"min_stop_0_8atr_pct,omitempty"`
+	HasVWAP20         bool    `json:"has_vwap20"`
+	VWAP20            float64 `json:"vwap20,omitempty"`
+	CloseVsVWAP20Pct  float64 `json:"close_vs_vwap20_pct,omitempty"`
+	NoNewHigh         bool    `json:"no_new_high,omitempty"`
+	NoNewLow          bool    `json:"no_new_low,omitempty"`
+	VolumeVsAvg5      float64 `json:"volume_vs_avg5,omitempty"`
 	// Anatomy (#111 S5) is the opt-in candle-anatomy sequence of the last N
 	// closed bars, oldest first (v7_prompt.anatomy_bars; nil = off).
 	Anatomy []V7CandleAnatomy `json:"anatomy,omitempty"`

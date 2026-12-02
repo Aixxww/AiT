@@ -720,7 +720,7 @@ func TestP02Reroute_EndToEndFireCancelExpireAndRestart(t *testing.T) {
 
 		at.conditional.bars = func(string) []datafetch.Kline {
 			return []datafetch.Kline{
-				bar(m, 0.013890, 0.013810, 0.013840),                    // intrabar dip below trigger, closed above -> no fire
+				bar(m, 0.013890, 0.013810, 0.013840),                   // intrabar dip below trigger, closed above -> no fire
 				bar(m.Add(time.Minute), 0.013845, 0.013805, fireClose), // 1m close <= trigger: no fire under U35 (5m confirmation required)
 				bar(m.Add(2*time.Minute), 0.013850, 0.013808, 0.013830),
 				bar(m.Add(3*time.Minute), 0.013845, 0.013806, 0.013825),
@@ -1071,10 +1071,10 @@ func TestP02Reroute_EndToEndFireCancelExpireAndRestart(t *testing.T) {
 
 func TestP02ClosedBarTriggerCodeSetCompleteness(t *testing.T) {
 	wantTrue := map[string]bool{
-		"5m_or_15m_close_below_trigger":           true,
-		"5m_or_15m_close_above_trigger":           true,
-		"5m_or_15m_close_through_breakout_level":  true,
-		"5m_or_15m_close_above_entry_zone":        true,
+		"5m_or_15m_close_below_trigger":          true,
+		"5m_or_15m_close_above_trigger":          true,
+		"5m_or_15m_close_through_breakout_level": true,
+		"5m_or_15m_close_above_entry_zone":       true,
 	}
 	for code := range wantTrue {
 		if !local.V7ConfirmIsClosedBarTrigger(code) {

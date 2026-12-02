@@ -285,7 +285,7 @@ func TestU11_PullbackTriggerSemanticsOnSyntheticClosedBars(t *testing.T) {
 
 	t.Run("reentry_then_rejection_fires_at_rejection_bar_close", func(t *testing.T) {
 		at, fired, meta := setupPending(t, "u11-reentry-then-rej")
-		bar1 := u11Bar(base5m, 5*time.Minute, 99.4, 101.4, 99.3, 101.1)                     // 10:00-10:05: re-entry only (bullish, closes inside [100, 102])
+		bar1 := u11Bar(base5m, 5*time.Minute, 99.4, 101.4, 99.3, 101.1)                      // 10:00-10:05: re-entry only (bullish, closes inside [100, 102])
 		bar2 := u11Bar(base5m.Add(5*time.Minute), 5*time.Minute, 101.5, 101.8, 100.7, 100.9) // 10:05-10:10: rejection inside [100, 102] (zone_pos 45%)!
 		at.conditional.barsByTF = func(_ string, tf string) []datafetch.Kline {
 			if tf == "5m" {
@@ -433,7 +433,7 @@ func TestU11_PullbackTriggerSemanticsOnSyntheticClosedBars(t *testing.T) {
 	// in-memory encodePendingEntry round-trip).
 	t.Run("f7_sqlite_persist_restore_and_evaluate_preserves_pullback_state", func(t *testing.T) {
 		at1, _, _ := setupPending(t, "u11-restart-real")
-		bar1 := u11Bar(base5m, 5*time.Minute, 99.4, 101.4, 99.3, 101.1)                     // 10:00-10:05: close-inside re-entry
+		bar1 := u11Bar(base5m, 5*time.Minute, 99.4, 101.4, 99.3, 101.1)                      // 10:00-10:05: close-inside re-entry
 		bar2 := u11Bar(base5m.Add(5*time.Minute), 5*time.Minute, 101.5, 101.8, 100.7, 100.9) // 10:05-10:10: rejection inside zone
 		at1.conditional.barsByTF = func(_ string, tf string) []datafetch.Kline {
 			if tf == "5m" {
@@ -639,7 +639,15 @@ func TestU11_FirePathFullGuardAndFirePriceRRFailureBlocksExecution(t *testing.T)
 		firePx := 100.45
 		stubCoinAnkMarketTransport(t, firePx)
 		at, ft := p02Trader(t, "u11-fire-rr-fail", true, st, firePx)
-		at.config.StrategyConfig.RiskControl.MaxTakeProfitPriceMovePct = 3.5
+		// U39: MaxTP 3.5 → 6.0. Under the deleted feasibility raise,
+		// the raised MinRR (1.8) silently lifted the effective TP
+		// cap to (2.0+0.5)*1.8+0.25 = 4.75%, so the 3.93% TP
+		// distance at the fire price passed the cap and the RR
+		// check was the blocker. With honest caps, a 3.5% cap
+		// rejects on take_profit_beyond_cap before RR is evaluated;
+		// 6.0 (as in the sibling fire-ok case) keeps the RR check
+		// as this subtest's subject.
+		at.config.StrategyConfig.RiskControl.MaxTakeProfitPriceMovePct = 6.0
 		at.config.StrategyConfig.RiskControl.MinRiskRewardRatio = 1.2
 		at.config.StrategyConfig.RiskControl.MinStopLossPriceMovePct = 2.0
 		at.config.StrategyConfig.RiskControl.GeometryRepair = "reject"
@@ -655,12 +663,18 @@ func TestU11_FirePathFullGuardAndFirePriceRRFailureBlocksExecution(t *testing.T)
 			}
 			return nil
 		}
-		ctx, d := u11PullbackCase(99.5, 102.9, 96.5)
+		// U39: SL 102.9 → 102.6 so registration passes on fee-net RR
+		// at trigger 100.0: risk 2.60%, reward capped 3.50% ->
+		// (3.50-0.15)/(2.60+0.15) = 1.218 >= 1.2. (102.9 gave 1.098 —
+		// it only passed under the deleted gross-RR fiction.)
+		ctx, d := u11PullbackCase(99.5, 102.6, 96.5)
 		ctx.CandidateCoins[0].V7EntryZone = local.V7PriceZone{Lower: 100.0, Upper: 101.0}
 		if !at.runGuardedDecision(ctx, d, &store.DecisionAction{Action: d.Action, Symbol: d.Symbol}, &store.DecisionRecord{}, t0) {
 			t.Fatalf("expected registration to succeed at trigger 100.0")
 		}
-		// Raise fire-time RR requirement above achievable RR at 100.45 (~1.43 < 1.80) so RR fails at fire.
+		// Raise fire-time RR requirement above the achievable
+		// fee-net RR at 100.45 ((3.93-0.15)/(2.14+0.15) ≈ 1.65)
+		// so the RR check is the blocker at fire time.
 		at.config.StrategyConfig.RiskControl.MinRiskRewardRatio = 1.8
 		at.checkHunterV7ConditionalEntries(base5m.Add(10*time.Minute + 5*time.Second))
 		if ft.opens != 0 || len(at.pendingConditionalEntries()) != 0 {
@@ -750,10 +764,13 @@ func TestU11_FirePathFullGuardAndFirePriceRRFailureBlocksExecution(t *testing.T)
 // TestU11_F1_UnhydratedOrPaddedSignalIDNeverOpensAtMarket reproduces review
 // Check +B / Finding 1:
 // (a) A decision carrying candidate conditional flags but NOT hydrated
-//     (decision.HunterV7ConditionalEntry=false) MUST fail closed and NEVER
-//     waive guards or execute a market order.
+//
+//	(decision.HunterV7ConditionalEntry=false) MUST fail closed and NEVER
+//	waive guards or execute a market order.
+//
 // (b) A whitespace-padded SelectedHunterV7SignalID hydrated via the same
-//     normalization path routes cleanly to conditional registration, 0 market orders.
+//
+//	normalization path routes cleanly to conditional registration, 0 market orders.
 func TestU11_F1_UnhydratedOrPaddedSignalIDNeverOpensAtMarket(t *testing.T) {
 	t0 := time.Date(2026, 11, 28, 10, 0, 30, 0, time.UTC)
 	st := newLifecycleStore(t)
@@ -873,9 +890,13 @@ func TestU11_F9_PendingSymbolsPinnedAndUnpinnedAcrossLifecycle(t *testing.T) {
 
 // TestU11_F10_PendingMarginAccountingAndFailClosed verifies F10:
 // (a) Registration accounts pending entries' initial margin (PositionSizeUSD / Leverage)
-//     against max_margin_usage.
+//
+//	against max_margin_usage.
+//
 // (b) Registration fails closed (margin_usage_data_unavailable) when balance figures
-//     cannot be fetched or are incomplete — never silently skips.
+//
+//	cannot be fetched or are incomplete — never silently skips.
+//
 // (c) Open-path enforceMaxMarginUsage also counts pending entries' initial margin.
 func TestU11_F10_PendingMarginAccountingAndFailClosed(t *testing.T) {
 	t0 := time.Date(2026, 11, 28, 10, 0, 30, 0, time.UTC)
@@ -1178,11 +1199,12 @@ func TestU11c_N1_EffectiveSizingAndExchangeLeverageCapInMarginGate(t *testing.T)
 }
 
 // TestU11c_N2_StopAndRestartCancelClearPinsAndLockSerializesInterleaving verifies N2:
-//  (a) AutoTrader.Stop() clears this trader's owner-scoped pins (without affecting other owners).
-//  (b) restorePendingConditionalEntries syncs/clears pins on all zero-rearmed paths:
-//      len(rows)==0, expired while stopped, disabled, position already open, and decode error.
-//  (c) Register-vs-expire interleaving is serialized under at.conditional.mu so neither
-//      dead-pin leaks nor live-pin drops can occur.
+//
+//	(a) AutoTrader.Stop() clears this trader's owner-scoped pins (without affecting other owners).
+//	(b) restorePendingConditionalEntries syncs/clears pins on all zero-rearmed paths:
+//	    len(rows)==0, expired while stopped, disabled, position already open, and decode error.
+//	(c) Register-vs-expire interleaving is serialized under at.conditional.mu so neither
+//	    dead-pin leaks nor live-pin drops can occur.
 func TestU11c_N2_StopAndRestartCancelClearPinsAndLockSerializesInterleaving(t *testing.T) {
 	t0 := time.Date(2026, 11, 28, 10, 0, 30, 0, time.UTC)
 
@@ -1233,8 +1255,8 @@ func TestU11c_N2_StopAndRestartCancelClearPinsAndLockSerializesInterleaving(t *t
 
 	t.Run("restart_all_cancelled_or_empty_clears_stale_pins", func(t *testing.T) {
 		cases := []struct {
-			name    string
-			setup   func(t *testing.T, st *store.Store, traderID string) (enabled bool, restartAt time.Time, openPos bool)
+			name  string
+			setup func(t *testing.T, st *store.Store, traderID string) (enabled bool, restartAt time.Time, openPos bool)
 		}{
 			{
 				name: "zero_persisted_rows",

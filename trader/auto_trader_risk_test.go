@@ -287,7 +287,11 @@ func TestRecordEffectiveOpenContractCapturesBackendRepairs(t *testing.T) {
 	}
 }
 
-func TestHunterV7RaisesTakeProfitCapWhenRiskGeometryIsInfeasible(t *testing.T) {
+// U39: the feasibility raise is deleted — the effective TP cap is the
+// configured value verbatim, even when that makes the geometry
+// infeasible (infeasibility is then reported honestly, not papered
+// over by lifting the cap).
+func TestHunterV7KeepsConfiguredTakeProfitCap(t *testing.T) {
 	at := testRiskAutoTrader()
 	at.config.StrategyConfig.CoinSource.SourceType = "hunter_v7"
 	at.config.StrategyConfig.RiskControl.MinRiskRewardRatio = 1.5
@@ -295,12 +299,16 @@ func TestHunterV7RaisesTakeProfitCapWhenRiskGeometryIsInfeasible(t *testing.T) {
 	at.config.StrategyConfig.RiskControl.MinStopLossPriceMovePct = 2.0
 	at.config.StrategyConfig.RiskControl.MaxEntryPriceDeviationPct = 0.5
 
-	if got := at.maxTakeProfitPriceMovePct(); got != 4.0 {
-		t.Fatalf("effective max TP pct = %.2f, want 4.00", got)
+	if got := at.maxTakeProfitPriceMovePct(); got != 3.0 {
+		t.Fatalf("effective max TP pct = %.2f, want 3.00 (configured, unraised)", got)
 	}
 }
 
-func TestRepairHunterV7OpenDecisionFixesBorderlineStopAndRR(t *testing.T) {
+// U39: a borderline stop/RR is no longer repaired. The preflight
+// leaves the LLM's stop and take-profit untouched and validation
+// rejects the decision (1.99% stop below the 2.0% floor; fee-net RR
+// also below 1.5).
+func TestU39PreflightDoesNotRepairBorderlineStopAndRR(t *testing.T) {
 	at := testRiskAutoTrader()
 	at.config.StrategyConfig.CoinSource.SourceType = "hunter_v7"
 	at.config.StrategyConfig.RiskControl.MinRiskRewardRatio = 1.5
@@ -315,15 +323,16 @@ func TestRepairHunterV7OpenDecisionFixesBorderlineStopAndRR(t *testing.T) {
 		PositionSizeUSD: 30,
 		Price:           100,
 		StopLoss:        98.01, // 1.99% risk, edge miss
-		TakeProfit:      102.9, // RR below 1.5 after stop repair
+		TakeProfit:      102.9,
 		Confidence:      80,
 	}
 
-	if !at.repairHunterV7OpenDecision(decision, 100, "long") {
-		t.Fatalf("expected preflight repair")
+	at.repairHunterV7OpenDecision(decision, 100, "long")
+	if decision.StopLoss != 98.01 || decision.TakeProfit != 102.9 {
+		t.Fatalf("preflight mutated geometry: stop=%v tp=%v, want unchanged 98.01/102.9", decision.StopLoss, decision.TakeProfit)
 	}
-	if err := at.validateOpenDecision(decision, 100, "long"); err != nil {
-		t.Fatalf("expected repaired decision to validate, got: %v", err)
+	if err := at.validateOpenDecision(decision, 100, "long"); err == nil {
+		t.Fatalf("expected validation to reject the unrepaired borderline decision")
 	}
 }
 
@@ -342,8 +351,11 @@ func TestRepairHunterV7OpenDecisionRefreshesSmallEntryDrift(t *testing.T) {
 		PositionSizeUSD: 30,
 		Price:           100,
 		StopLoss:        98,
-		TakeProfit:      104,
-		Confidence:      80,
+		// U39: TP 105 (was 104) so the drift-refreshed geometry
+		// clears the 1.5 fee-net RR floor on its own; previously
+		// the deleted TP-extension repair closed that gap.
+		TakeProfit: 105,
+		Confidence: 80,
 	}
 
 	if !at.repairHunterV7OpenDecision(decision, 100.55, "long") {
@@ -357,7 +369,10 @@ func TestRepairHunterV7OpenDecisionRefreshesSmallEntryDrift(t *testing.T) {
 	}
 }
 
-func TestRepairHunterV7OpenDecisionFixesStopTightenedByAllowedDrift(t *testing.T) {
+// U39: entry drift inside the allowed band still refreshes the
+// execution price, but a stop that the drift tightened below the
+// floor is NOT rebuilt — validation rejects the decision.
+func TestU39PreflightDoesNotRepairStopTightenedByAllowedDrift(t *testing.T) {
 	at := testRiskAutoTrader()
 	at.config.StrategyConfig.CoinSource.SourceType = "hunter_v7"
 	at.config.StrategyConfig.RiskControl.MinRiskRewardRatio = 1.5
@@ -377,18 +392,21 @@ func TestRepairHunterV7OpenDecisionFixesStopTightenedByAllowedDrift(t *testing.T
 	}
 	currentPrice := 0.4794
 
-	if !at.repairHunterV7OpenDecision(decision, currentPrice, "long") {
-		t.Fatalf("expected stop repair for allowed entry-drift edge miss")
+	at.repairHunterV7OpenDecision(decision, currentPrice, "long")
+	if decision.StopLoss != 0.4711 {
+		t.Fatalf("preflight mutated the stop: %v, want unchanged 0.4711", decision.StopLoss)
 	}
-	if stopPct := (currentPrice - decision.StopLoss) / currentPrice * 100; stopPct < 2.0 {
-		t.Fatalf("repaired stop distance = %.3f%%, want >= 2.0%%", stopPct)
+	if stopPct := (currentPrice - decision.StopLoss) / currentPrice * 100; stopPct >= 2.0 {
+		t.Fatalf("fixture stop distance = %.3f%%, want the sub-floor 1.73%%", stopPct)
 	}
-	if err := at.validateOpenDecision(decision, currentPrice, "long"); err != nil {
-		t.Fatalf("expected repaired EPIC-like decision to validate, got: %v", err)
+	if err := at.validateOpenDecision(decision, currentPrice, "long"); err == nil {
+		t.Fatalf("expected validation to reject the sub-floor stop")
 	}
 }
 
-func TestRepairHunterV7OpenDecisionFixesActionableTightStop(t *testing.T) {
+// U39: an actionable-but-tight stop is not widened at preflight;
+// validation rejects it.
+func TestU39PreflightDoesNotRepairActionableTightStop(t *testing.T) {
 	at := testRiskAutoTrader()
 	at.config.StrategyConfig.CoinSource.SourceType = "hunter_v7"
 	at.config.StrategyConfig.RiskControl.MinRiskRewardRatio = 1.5
@@ -408,14 +426,12 @@ func TestRepairHunterV7OpenDecisionFixesActionableTightStop(t *testing.T) {
 	}
 	currentPrice := 0.14708
 
-	if !at.repairHunterV7OpenDecision(decision, currentPrice, "long") {
-		t.Fatalf("expected actionable tight stop repair")
+	at.repairHunterV7OpenDecision(decision, currentPrice, "long")
+	if decision.StopLoss != 0.1452 {
+		t.Fatalf("preflight mutated the stop: %v, want unchanged 0.1452", decision.StopLoss)
 	}
-	if stopPct := (currentPrice - decision.StopLoss) / currentPrice * 100; stopPct < 2.0 {
-		t.Fatalf("repaired stop distance = %.3f%%, want >= 2.0%%", stopPct)
-	}
-	if err := at.validateOpenDecision(decision, currentPrice, "long"); err != nil {
-		t.Fatalf("expected repaired CLO-like decision to validate, got: %v", err)
+	if err := at.validateOpenDecision(decision, currentPrice, "long"); err == nil {
+		t.Fatalf("expected validation to reject the 1.28%% stop")
 	}
 }
 
@@ -527,7 +543,11 @@ func TestEnforceSingleTradeLossLimitReducesPositionSize(t *testing.T) {
 	}
 }
 
-func TestHunterV7RepairBeforeSingleTradeLossKeepsSmallAccountExecutable(t *testing.T) {
+// U39: the single-trade loss cap interaction no longer depends on a
+// preflight repair — the fixture geometry is honest on its own (TP
+// moved 0.3397 → 0.3405 so fee-net RR clears 1.5 without the deleted
+// TP extension).
+func TestHunterV7SingleTradeLossKeepsSmallAccountExecutable(t *testing.T) {
 	at := testRiskAutoTrader()
 	at.config.StrategyConfig.CoinSource.SourceType = "hunter_v7"
 	at.config.StrategyConfig.RiskControl.MinRiskRewardRatio = 1.5
@@ -543,31 +563,28 @@ func TestHunterV7RepairBeforeSingleTradeLossKeepsSmallAccountExecutable(t *testi
 		PositionSizeUSD: 51.44,
 		Price:           0.32663,
 		StopLoss:        0.3185,
-		TakeProfit:      0.3397,
+		TakeProfit:      0.3405,
 		Confidence:      88,
 	}
 	currentPrice := 0.32663
 	equity := 5.35414901
 
-	if !at.repairHunterV7OpenDecision(decision, currentPrice, "long") {
-		t.Fatalf("expected ZEST-like preflight repair")
-	}
 	adjusted, capped, err := at.enforceSingleTradeLossLimit(decision, currentPrice, equity, "long")
 	if err != nil {
 		t.Fatalf("unexpected loss-limit error: %v", err)
 	}
 	if !capped {
-		t.Fatalf("expected position size cap after repaired stop")
+		t.Fatalf("expected position size cap at the fixture stop")
 	}
 	if adjusted < 12.0 {
-		t.Fatalf("adjusted size = %.2f, want >= 12.00 after repaired geometry", adjusted)
+		t.Fatalf("adjusted size = %.2f, want >= 12.00 at the fixture geometry", adjusted)
 	}
 	decision.PositionSizeUSD = adjusted
 	if err := at.enforceMinPositionSize(decision.PositionSizeUSD); err != nil {
-		t.Fatalf("expected repaired/capped size to pass min notional, got: %v", err)
+		t.Fatalf("expected capped size to pass min notional, got: %v", err)
 	}
 	if err := at.validateOpenDecision(decision, currentPrice, "long"); err != nil {
-		t.Fatalf("expected repaired/capped ZEST-like decision to validate, got: %v", err)
+		t.Fatalf("expected capped ZEST-like decision to validate, got: %v", err)
 	}
 }
 

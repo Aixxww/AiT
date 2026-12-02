@@ -811,8 +811,8 @@ func TestU5bLiveApplyTwoWayAndPartialTimeframeInteractions(t *testing.T) {
 //     suffix-aligned EMA20Values closes below EMA20, Fix 4 still demotes it.
 func TestU5cRegressionBSuffixAlignedEMA20AndTruncatedIndicators(t *testing.T) {
 	promptTime := time.Date(2026, 11, 28, 12, 12, 30, 0, time.UTC)
-	formingOpen := promptTime.Truncate(5 * time.Minute)      // 12:10 UTC
-	lastClosedCloseUnix := formingOpen.Unix()                 // 12:10 UTC (bar 18: 12:05..12:10)
+	formingOpen := promptTime.Truncate(5 * time.Minute)              // 12:10 UTC
+	lastClosedCloseUnix := formingOpen.Unix()                        // 12:10 UTC (bar 18: 12:05..12:10)
 	priorClosedCloseUnix := formingOpen.Add(-5 * time.Minute).Unix() // 12:05 UTC (bar N)
 
 	build5mSeries := func(lastClosedClose, closedEMA20, formingEMA20 float64, includeEMA bool) *market.TimeframeSeriesData {
