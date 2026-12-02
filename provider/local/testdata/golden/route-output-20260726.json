@@ -25,6 +25,7 @@
    ],
    "risk_tags": [
     "mms_weak_continuation_review_only",
+    "htf_structure_conflict",
     "execution_stop_tightened"
    ],
    "entry_mode": "momentum_with_trailing_stop",
@@ -412,6 +413,7 @@
    ],
    "risk_tags": [
     "low_liquidity",
+    "htf_structure_conflict",
     "execution_stop_tightened"
    ],
    "entry_mode": "momentum_with_trailing_stop",
@@ -855,7 +857,8 @@
     "entry_open_now"
    ],
    "risk_tags": [
-    "regime_against_direction"
+    "regime_against_direction",
+    "htf_structure_conflict"
    ],
    "entry_mode": "fast_confirm",
    "market_shape": "shape_distribution_short",
@@ -1059,6 +1062,7 @@
    ],
    "risk_tags": [
     "regime_against_direction",
+    "htf_structure_conflict",
     "extension_ema_stretch",
     "execution_stop_tightened"
    ],
@@ -1663,6 +1667,7 @@
    "risk_tags": [
     "crowding_extreme",
     "moderate_liquidity",
+    "htf_structure_conflict",
     "scalp_global_geometry_incompatible"
    ],
    "entry_mode": "fast_confirm",
@@ -2094,6 +2099,7 @@
     "crowding_extreme",
     "low_liquidity",
     "regime_against_direction",
+    "htf_structure_conflict",
     "not_near_short_retest_zone",
     "weak_4h_oi_flush",
     "htf_against_direction"
@@ -2328,6 +2334,7 @@
    ],
    "risk_tags": [
     "low_liquidity",
+    "htf_structure_conflict",
     "execution_stop_tightened",
     "not_near_long_reclaim_zone"
    ],
@@ -2746,6 +2753,7 @@
    ],
    "risk_tags": [
     "crowding_extreme",
+    "htf_structure_conflict",
     "htf_against_direction"
    ],
    "entry_mode": "breakout_or_pullback",
@@ -2961,6 +2969,7 @@
    "risk_tags": [
     "crowding_extreme",
     "regime_against_direction",
+    "htf_structure_conflict",
     "execution_stop_tightened",
     "not_near_short_retest_zone",
     "weak_4h_oi_flush",
@@ -3194,6 +3203,7 @@
    ],
    "risk_tags": [
     "crowding_elevated",
+    "htf_structure_conflict",
     "invalid_rr_context_only"
    ],
    "entry_mode": "breakout_or_pullback",
@@ -4054,6 +4064,7 @@
     "oi_building_no_flush",
     "funding_extreme",
     "low_liquidity",
+    "htf_structure_conflict",
     "fast_tracked_funding",
     "execution_stop_tightened",
     "not_near_long_reclaim_zone",
@@ -4488,6 +4499,7 @@
     "crowding_elevated",
     "low_liquidity",
     "regime_against_direction",
+    "htf_structure_conflict",
     "execution_stop_tightened",
     "not_near_short_retest_zone"
    ],
@@ -4696,6 +4708,7 @@
    "risk_tags": [
     "funding_elevated",
     "moderate_liquidity",
+    "htf_structure_conflict",
     "invalid_rr_context_only"
    ],
    "entry_mode": "breakout_or_pullback",
@@ -4920,7 +4933,8 @@
    ],
    "risk_tags": [
     "funding_extreme",
-    "regime_against_direction"
+    "regime_against_direction",
+    "htf_structure_conflict"
    ],
    "entry_mode": "fast_confirm",
    "market_shape": "shape_distribution_short",
@@ -5761,7 +5775,8 @@
    ],
    "risk_tags": [
     "low_liquidity",
-    "regime_against_direction"
+    "regime_against_direction",
+    "htf_structure_conflict"
    ],
    "entry_mode": "fast_confirm",
    "market_shape": "shape_distribution_short",
@@ -5976,6 +5991,7 @@
    ],
    "risk_tags": [
     "low_liquidity",
+    "htf_structure_conflict",
     "execution_stop_tightened",
     "not_near_long_reclaim_zone"
    ],
@@ -6174,6 +6190,7 @@
    ],
    "risk_tags": [
     "low_liquidity",
+    "htf_structure_conflict",
     "invalid_rr_context_only"
    ],
    "entry_mode": "breakout_or_pullback",
@@ -6587,7 +6604,8 @@
    ],
    "risk_tags": [
     "displacement_rr_repaired",
-    "funding_extreme"
+    "funding_extreme",
+    "htf_structure_conflict"
    ],
    "entry_mode": "momentum_with_trailing_stop",
    "market_shape": "shape_clean_momentum",
@@ -7009,6 +7027,7 @@
    "risk_tags": [
     "funding_extreme",
     "low_liquidity",
+    "htf_structure_conflict",
     "fast_tracked_funding",
     "execution_stop_tightened",
     "not_near_long_reclaim_zone",
@@ -7247,6 +7266,7 @@
    ],
    "risk_tags": [
     "regime_against_direction",
+    "htf_structure_conflict",
     "extension_ema_stretch",
     "execution_stop_tightened"
    ],
@@ -7454,7 +7474,8 @@
     "entry_liquidity_blocked"
    ],
    "risk_tags": [
-    "low_liquidity"
+    "low_liquidity",
+    "htf_structure_conflict"
    ],
    "entry_mode": "breakout_or_pullback",
    "market_shape": "shape_trend_breakout",
@@ -8099,7 +8120,8 @@
     "entry_open_now"
    ],
    "risk_tags": [
-    "regime_against_direction"
+    "regime_against_direction",
+    "htf_structure_conflict"
    ],
    "entry_mode": "fast_confirm",
    "market_shape": "shape_distribution_short",
@@ -8303,6 +8325,7 @@
     "entry_breakout_wait"
    ],
    "risk_tags": [
+    "htf_structure_conflict",
     "htf_against_direction"
    ],
    "entry_mode": "breakout_or_pullback",
@@ -8527,6 +8550,7 @@
     "crowding_extreme",
     "low_liquidity",
     "regime_against_direction",
+    "htf_structure_conflict",
     "not_near_short_retest_zone",
     "weak_4h_oi_flush",
     "htf_against_direction"
@@ -9169,6 +9193,7 @@
    "risk_tags": [
     "crowding_extreme",
     "moderate_liquidity",
+    "htf_structure_conflict",
     "scalp_global_geometry_incompatible"
    ],
    "entry_mode": "fast_confirm",
@@ -9558,7 +9583,8 @@
     "entry_liquidity_blocked"
    ],
    "risk_tags": [
-    "low_liquidity"
+    "low_liquidity",
+    "htf_structure_conflict"
    ],
    "entry_mode": "breakout_or_pullback",
    "market_shape": "shape_trend_breakout",
@@ -9968,6 +9994,7 @@
    ],
    "risk_tags": [
     "mms_weak_continuation_review_only",
+    "htf_structure_conflict",
     "execution_stop_tightened"
    ],
    "entry_mode": "momentum_with_trailing_stop",
@@ -10173,7 +10200,8 @@
     "entry_breakout_wait"
    ],
    "risk_tags": [
-    "crowding_extreme"
+    "crowding_extreme",
+    "htf_structure_conflict"
    ],
    "entry_mode": "breakout_or_pullback",
    "market_shape": "shape_trend_breakout",
@@ -10610,7 +10638,9 @@
     "shape_trend_breakout",
     "entry_trigger_near"
    ],
-   "risk_tags": null,
+   "risk_tags": [
+    "htf_structure_conflict"
+   ],
    "entry_mode": "breakout_or_pullback",
    "market_shape": "shape_trend_breakout",
    "entry_signal": "entry_trigger_near",
@@ -10820,6 +10850,7 @@
     "entry_rr_invalid"
    ],
    "risk_tags": [
+    "htf_structure_conflict",
     "invalid_rr_context_only",
     "htf_against_direction"
    ],
@@ -11270,6 +11301,7 @@
    ],
    "risk_tags": [
     "low_liquidity",
+    "htf_structure_conflict",
     "execution_stop_tightened"
    ],
    "entry_mode": "momentum_with_trailing_stop",
@@ -11456,7 +11488,9 @@
     "shape_trend_breakout",
     "entry_breakout_wait"
    ],
-   "risk_tags": null,
+   "risk_tags": [
+    "htf_structure_conflict"
+   ],
    "entry_mode": "breakout_or_pullback",
    "market_shape": "shape_trend_breakout",
    "entry_signal": "entry_breakout_wait",
@@ -11675,6 +11709,7 @@
     "entry_pullback_wait"
    ],
    "risk_tags": [
+    "htf_structure_conflict",
     "execution_stop_tightened",
     "not_near_long_reclaim_zone",
     "funding_long_low_edge",
@@ -11904,7 +11939,9 @@
     "shape_trend_breakout",
     "entry_breakout_wait"
    ],
-   "risk_tags": null,
+   "risk_tags": [
+    "htf_structure_conflict"
+   ],
    "entry_mode": "breakout_or_pullback",
    "market_shape": "shape_trend_breakout",
    "entry_signal": "entry_breakout_wait",
@@ -12930,6 +12967,7 @@
     "entry_breakout_wait"
    ],
    "risk_tags": [
+    "htf_structure_conflict",
     "htf_against_direction"
    ],
    "entry_mode": "breakout_or_pullback",
@@ -13148,7 +13186,8 @@
     "entry_liquidity_blocked"
    ],
    "risk_tags": [
-    "low_liquidity"
+    "low_liquidity",
+    "htf_structure_conflict"
    ],
    "entry_mode": "breakout_or_pullback",
    "market_shape": "shape_trend_breakout",
@@ -13365,6 +13404,7 @@
     "entry_rr_invalid"
    ],
    "risk_tags": [
+    "htf_structure_conflict",
     "invalid_rr_context_only",
     "htf_against_direction"
    ],
@@ -13583,7 +13623,9 @@
     "shape_trend_breakout",
     "entry_breakout_wait"
    ],
-   "risk_tags": null,
+   "risk_tags": [
+    "htf_structure_conflict"
+   ],
    "entry_mode": "breakout_or_pullback",
    "market_shape": "shape_trend_breakout",
    "entry_signal": "entry_breakout_wait",
@@ -13794,6 +13836,7 @@
    ],
    "risk_tags": [
     "low_liquidity",
+    "htf_structure_conflict",
     "invalid_rr_context_only",
     "htf_against_direction"
    ],
@@ -14212,7 +14255,8 @@
     "entry_breakout_wait"
    ],
    "risk_tags": [
-    "low_liquidity"
+    "low_liquidity",
+    "htf_structure_conflict"
    ],
    "entry_mode": "breakout_or_pullback",
    "market_shape": "shape_trend_breakout",
@@ -14431,6 +14475,7 @@
    ],
    "risk_tags": [
     "low_liquidity",
+    "htf_structure_conflict",
     "invalid_rr_context_only",
     "htf_against_direction"
    ],
@@ -14885,7 +14930,9 @@
     "shape_trend_breakout",
     "entry_open_now"
    ],
-   "risk_tags": null,
+   "risk_tags": [
+    "htf_structure_conflict"
+   ],
    "entry_mode": "breakout_or_pullback",
    "market_shape": "shape_trend_breakout",
    "entry_signal": "entry_open_now",
@@ -15284,6 +15331,7 @@
     "crowding_extreme",
     "moderate_liquidity",
     "regime_against_direction",
+    "htf_structure_conflict",
     "execution_stop_tightened",
     "not_near_short_retest_zone",
     "weak_4h_oi_flush",
@@ -15512,7 +15560,9 @@
     "shape_trend_breakout",
     "entry_breakout_wait"
    ],
-   "risk_tags": null,
+   "risk_tags": [
+    "htf_structure_conflict"
+   ],
    "entry_mode": "breakout_or_pullback",
    "market_shape": "shape_trend_breakout",
    "entry_signal": "entry_breakout_wait",
@@ -15759,7 +15809,8 @@
    ],
    "risk_tags": [
     "crowding_elevated",
-    "moderate_liquidity"
+    "moderate_liquidity",
+    "htf_structure_conflict"
    ],
    "entry_mode": "breakout_or_pullback",
    "market_shape": "shape_trend_breakout",
@@ -15973,7 +16024,8 @@
     "watch_only",
     "do_not_open_until_confirmed",
     "crowding_elevated",
-    "regime_against_direction"
+    "regime_against_direction",
+    "htf_structure_conflict"
    ],
    "entry_mode": "wait_reject",
    "execution_quality": "watch_only",

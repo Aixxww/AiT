@@ -34,6 +34,40 @@ func StampV7RegimeAgainstDirection(sig *V7SignalOutput) bool {
 	return true
 }
 
+// StampV7HTFStructureConflict appends store.V7RiskTagHTFStructureConflict
+// ("htf_structure_conflict") to sig.RiskTags (idempotently) when the
+// signal's direction opposes higher-timeframe structure: price on the
+// wrong side of the 15m VWAP, or the 1h EMA20/EMA60 pair sloped against
+// the direction. Returns true iff the tag was applied. U34: the tag is
+// evidence only — callers must not price or gate on it yet.
+func StampV7HTFStructureConflict(sig *V7SignalOutput, ctx *V7SymbolContext) bool {
+	if sig == nil || ctx == nil {
+		return false
+	}
+	conflict := false
+	switch sig.Direction {
+	case V7DirLong:
+		if ctx.VWAP15m > 0 && ctx.CurrentPrice > 0 && ctx.CurrentPrice < ctx.VWAP15m {
+			conflict = true
+		}
+		if ctx.EMA20_1h > 0 && ctx.EMA60_1h > 0 && ctx.EMA20_1h < ctx.EMA60_1h {
+			conflict = true
+		}
+	case V7DirShort:
+		if ctx.VWAP15m > 0 && ctx.CurrentPrice > 0 && ctx.CurrentPrice > ctx.VWAP15m {
+			conflict = true
+		}
+		if ctx.EMA20_1h > 0 && ctx.EMA60_1h > 0 && ctx.EMA20_1h > ctx.EMA60_1h {
+			conflict = true
+		}
+	}
+	if !conflict {
+		return false
+	}
+	sig.RiskTags = appendIfMissing(sig.RiskTags, store.V7RiskTagHTFStructureConflict)
+	return true
+}
+
 // U27 directional-extension risk tags. Unlike do_not_market_chase (which
 // hard-blocks in several guards), these only price the extension into the
 // risk score and surface in the payload; the kernel's extension stamp uses
@@ -108,6 +142,13 @@ func AssessV7Risk(sig *V7SignalOutput, ctx *V7SymbolContext) float64 {
 	if StampV7RegimeAgainstDirection(sig) {
 		risk += 15
 	}
+
+	// 6b. Higher-timeframe structure conflict (U34): deterministic tag,
+	// instrumentation only — no risk points, no gating. (The AGT loss of
+	// 2026-12-02 was visible in the payload only as LLM prose — "15m
+	// below VWAP" — with no code-computed marker and no consequence;
+	// this tag makes the condition measurable first.)
+	StampV7HTFStructureConflict(sig, ctx)
 
 	// 7. OI anomaly risk
 	if snap != nil {

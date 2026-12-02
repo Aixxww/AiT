@@ -8,6 +8,13 @@ const (
 	// LONG signal forms in trend_down or a SHORT signal forms in trend_up.
 	V7RiskTagRegimeAgainstDirection = "regime_against_direction"
 
+	// V7RiskTagHTFStructureConflict is the U34 deterministic
+	// higher-timeframe conflict marker: the entry direction opposes the
+	// 15m VWAP side or the 1h EMA20/EMA60 structure. Instrumentation
+	// only — it prices nothing and gates nothing; the audit measures
+	// the tagged cohort's outcomes before any consequence is attached.
+	V7RiskTagHTFStructureConflict = "htf_structure_conflict"
+
 	// V7BlockedReasonCounterTrendMarketOpenForbidden is the distinct, greppable
 	// veto reason code for direct MARKET open attempts on candidates marked
 	// counter-trend by regime_against_direction (U13).

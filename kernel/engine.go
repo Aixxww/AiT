@@ -172,6 +172,10 @@ type CandidateCoin struct {
 	// record, stamped at prompt build from the injected provider and
 	// rendered into the payload as base-rate context. Prompt-only.
 	V7CellStats *HunterV7CellStats `json:"-"`
+	// V7FamilyImpairment (U34) is the candidate's setup-family impairment
+	// verdict, stamped at prompt build from the injected provider. It
+	// drives the prompt-final tier demotion and renders into the payload.
+	V7FamilyImpairment *HunterV7FamilyImpairment `json:"-"`
 	V7Stack      string  `json:"-"` // "" native, local.V7StackT2 for Task-2 signals
 	// V7GenericFallback (U18b) marks candidates emitted by the router's
 	// generic directional-mover fallback classifier. It drives the
@@ -546,6 +550,7 @@ type StrategyEngine struct {
 	v7SignalRecorder     local.V7SignalRecorder      // optional callback for funnel attribution
 	v7RRVerdictRecorder  HunterV7RRVerdictRecorder   // optional callback for infeasible-RR verdict diagnostics
 	v7CellStatsProvider  HunterV7CellStatsProvider   // optional U28 cell base-rate provider for the LLM payload
+	v7FamilyImpairmentProvider HunterV7FamilyImpairmentProvider // optional U34 family impairment provider (tier demotion)
 	v7RegimeVetoRecorder HunterV7RegimeVetoRecorder  // optional callback for U13 counter-trend market-open veto diagnostics
 	v7ExpectedR      hunterV7ERState             // U7 shadow E[R] calibration (nil = none)
 	v7CycleCounter   int                         // incremented each scoring call for recorder
