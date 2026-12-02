@@ -10,8 +10,8 @@ import (
 
 func whaleShadowTestCoin(taker, oi1h, zonePos float64) CandidateCoin {
 	return CandidateCoin{
-		Symbol:    "TESTUSDT",
-		Direction: "LONG",
+		Symbol:      "TESTUSDT",
+		Direction:   "LONG",
 		V7SetupType: "whale_flow_reversal",
 		V7DerivativesCtx: &local.V7DerivativesContext{
 			TakerBuy15m: taker,

@@ -114,8 +114,8 @@ func V7ZonePositionPctClamped(zone V7PriceZone, price float64) (float64, bool) {
 //   - Pullback/stop-side out-of-zone rebound_pending rows went 0/3 (-1.614R mean,
 //     down to 7 bps from invalidation on C21 BULLA), justifying a side-aware
 //     breakout-side-only band:
-//       LONG  continuation -> [zone.Lower, zone.Upper + k*ATR15m]
-//       SHORT continuation -> [zone.Lower - k*ATR15m, zone.Upper]
+//     LONG  continuation -> [zone.Lower, zone.Upper + k*ATR15m]
+//     SHORT continuation -> [zone.Lower - k*ATR15m, zone.Upper]
 //   - Hard cap V7ContinuationZoneBandATRMultCap = 0.50: exceeding 0.50*ATR15m
 //     would exceed the entire native alt_ladder entry-zone width (0.495*ATR15m)
 //     and >2x the untouched 0.50% entry-drift cap at median ATR15m (2.34%).

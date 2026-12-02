@@ -14,17 +14,17 @@ import (
 
 func u27ExtensionCoin() CandidateCoin {
 	return CandidateCoin{
-		Symbol:         "USELESSUSDT",
-		Direction:      "LONG",
-		V7SetupType:    "alt_ladder_momentum_long",
-		V7SignalClass:  "IMPULSE",
+		Symbol:          "USELESSUSDT",
+		Direction:       "LONG",
+		V7SetupType:     "alt_ladder_momentum_long",
+		V7SignalClass:   "IMPULSE",
 		V7ExecutionTier: "EXECUTABLE",
-		V7TimingScore:  65,
-		V7RiskTags:     []string{local.V7RiskTagExtensionMove24h, local.V7RiskTagExtensionEMAStretch},
-		V7EntryZone:    local.V7PriceZone{Lower: 0.09215, Upper: 0.09296},
-		V7ATR15mPct:    0.9,
-		V7PriceContext: &local.V7PriceContext{Last: 0.09256},
-		V7Invalidation: local.V7InvalidationRule{Price: 0.09066},
+		V7TimingScore:   65,
+		V7RiskTags:      []string{local.V7RiskTagExtensionMove24h, local.V7RiskTagExtensionEMAStretch},
+		V7EntryZone:     local.V7PriceZone{Lower: 0.09215, Upper: 0.09296},
+		V7ATR15mPct:     0.9,
+		V7PriceContext:  &local.V7PriceContext{Last: 0.09256},
+		V7Invalidation:  local.V7InvalidationRule{Price: 0.09066},
 	}
 }
 

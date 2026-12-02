@@ -56,12 +56,12 @@ func u21T2TraderCase(t *testing.T, symbol, setup, direction, status, lifecycle s
 	sig.ConfirmTimeframes = map[string]local.V7ExecutionTimeframeSummary{"5m": tf5, "15m": tf15}
 
 	geom := kernel.HunterV7ExecutionGeometry{
-		MinRR:                     1.2,
-		MinSLMovePct:              2.0,
-		MaxTPMovePct:              6.0,
-		T2MinRR:                   1.2,
-		T2MinSLMovePct:            1.0,
-		ConditionalEntryEnabled:   true,
+		MinRR:                   1.2,
+		MinSLMovePct:            2.0,
+		MaxTPMovePct:            6.0,
+		T2MinRR:                 1.2,
+		T2MinSLMovePct:          1.0,
+		ConditionalEntryEnabled: true,
 	}
 	cands := kernel.AssembleHunterV7CandidateCoins([]local.V7SignalOutput{sig}, "BOTH", geom)
 	if len(cands) != 1 {

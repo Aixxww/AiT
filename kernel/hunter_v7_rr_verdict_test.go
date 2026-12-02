@@ -39,8 +39,9 @@ func assertRRVerdictInternallyConsistent(t *testing.T, rec store.HunterV7RRVerdi
 	if rec.Symbol == "" || rec.Direction == "" || rec.SetupType == "" || rec.Reason == "" || rec.Stage == "" {
 		t.Fatalf("missing identity fields: %+v", rec)
 	}
-	if rec.StopRepairBufferPct != hunterV7BackendStopRepairBuffer {
-		t.Fatalf("stop_repair_buffer_pct = %v, want %v", rec.StopRepairBufferPct, hunterV7BackendStopRepairBuffer)
+	// U39: the repair buffer no longer exists; new records persist 0.
+	if rec.StopRepairBufferPct != 0 {
+		t.Fatalf("stop_repair_buffer_pct = %v, want 0 (U39: no repair buffer)", rec.StopRepairBufferPct)
 	}
 	var targets []store.HunterV7RRTargetTerm
 	if err := json.Unmarshal([]byte(rec.TargetRewardsJSON), &targets); err != nil {
@@ -66,10 +67,9 @@ func assertRRVerdictInternallyConsistent(t *testing.T, rec store.HunterV7RRVerdi
 	if rec.MinStopFloorApplied != wantFloorApplied {
 		t.Fatalf("min_stop_floor_applied = %v, want %v (raw=%.6f minSL=%.6f)", rec.MinStopFloorApplied, wantFloorApplied, rec.RawRiskPct, rec.MinSLMovePct)
 	}
+	// U39: effective risk is always the raw risk — the floor is a
+	// demotion/rejection condition, never a substitute stop distance.
 	wantEffRisk := rec.RawRiskPct
-	if wantFloorApplied {
-		wantEffRisk = rec.MinSLMovePct + rec.StopRepairBufferPct
-	}
 	if math.Abs(rec.EffectiveRiskPct-wantEffRisk) > 1e-9 {
 		t.Fatalf("effective_risk_pct = %.12f, recomputed %.12f", rec.EffectiveRiskPct, wantEffRisk)
 	}
@@ -111,13 +111,23 @@ func assertRRVerdictInternallyConsistent(t *testing.T, rec store.HunterV7RRVerdi
 	if math.Abs(rec.CappedRR-recomputedRR) > 1e-9 {
 		t.Fatalf("capped_rr = %.12f, recomputed fee-net %.12f", rec.CappedRR, recomputedRR)
 	}
-	if rec.CappedRR >= rec.MinRRFloor {
+	// U39: a stop_below_floor verdict is infeasible because of the stop,
+	// not the ratio — its capped_rr (computed on the raw stop) may clear
+	// the floor. Every other infeasible verdict must sit below it.
+	if rec.Reason == hunterV7StopBelowFloorReason {
+		if !rec.MinStopFloorApplied {
+			t.Fatalf("stop_below_floor verdict must record min_stop_floor_applied: %+v", rec)
+		}
+	} else if rec.CappedRR >= rec.MinRRFloor {
 		t.Fatalf("infeasible verdict must have capped_rr (%.6f) < min_rr_floor (%.6f)", rec.CappedRR, rec.MinRRFloor)
 	}
 }
 
-// (a) Assembly-stage backend_rr_infeasible produces exactly one persisted
-// record with all computation terms populated and internally consistent.
+// (a) Assembly-stage infeasibility produces exactly one persisted
+// record with all computation terms populated and internally
+// consistent. (U39: under this test's 4.0% stop floor the fixture's
+// 1.2% stop demotes as stop_below_floor; before U39 the same fixture
+// surfaced as backend_rr_infeasible on the widened 4.1% stop.)
 func TestHunterV7RRVerdict_InfeasiblePersistsConsistentRecord(t *testing.T) {
 	st := newRRVerdictTestStore(t)
 	cfg := &store.StrategyConfig{
@@ -152,7 +162,7 @@ func TestHunterV7RRVerdict_InfeasiblePersistsConsistentRecord(t *testing.T) {
 	}
 
 	cands := engine.hunterV7SignalsToCandidateCoins([]local.V7SignalOutput{sig}, "BOTH")
-	if len(cands) != 1 || cands[0].V7ExecutionTier != "WATCH" || cands[0].V7TierReason != "backend_rr_infeasible" {
+	if len(cands) != 1 || cands[0].V7ExecutionTier != "WATCH" || cands[0].V7TierReason != "stop_below_floor" {
 		t.Fatalf("unexpected candidate verdict: %+v", cands)
 	}
 
@@ -499,7 +509,9 @@ func TestHunterV7RRVerdict_TargetCapBinding(t *testing.T) {
 	if !rec.BestTargetCapped || rec.BestTargetLabel != "tp1" || rec.BestTargetIndex != 1 {
 		t.Fatalf("expected capped tp1, got %+v", rec)
 	}
-	if math.Abs(rec.BestTargetRawRewardPct-9.0) > 1e-9 || math.Abs(rec.BestRewardPct-3.25) > 1e-9 || math.Abs(rec.MaxTPMovePct-3.25) > 1e-9 {
+	// U39: the cap binding is the configured default 3.0%; the removed
+	// feasibility raise used to bind at 3.25%.
+	if math.Abs(rec.BestTargetRawRewardPct-9.0) > 1e-9 || math.Abs(rec.BestRewardPct-3.0) > 1e-9 || math.Abs(rec.MaxTPMovePct-3.0) > 1e-9 {
 		t.Fatalf("cap terms mismatch: raw=%v best=%v cap=%v", rec.BestTargetRawRewardPct, rec.BestRewardPct, rec.MaxTPMovePct)
 	}
 }
@@ -548,4 +560,3 @@ func TestHunterV7RRVerdict_NonRRReasonWithProbeProducesNoRecord(t *testing.T) {
 		t.Fatalf("non-RR reason must persist 0 records, got %d (%v)", len(rows), err)
 	}
 }
-

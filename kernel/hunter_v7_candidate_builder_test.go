@@ -197,17 +197,22 @@ func runHunterV7TierCases(t *testing.T, cases []v7TierCase) {
 }
 
 // withNeutralRRGeometry completes a tier-table fixture's RR geometry when the
-// row does not carry one (#113: the admission gate fails closed on unknown
-// RR, rr_unknown). Only absent pieces are filled, relative to the row's own
-// reference price: a stop 2.2% away and a target 10% away. With the
-// helper geometry (min stop 2%, TP cap 3.25%) that is RR 3.25/2.2 = 1.48,
-// above the 1.2 floor. A row without any reference price gets V7RRReferencePrice
-// 100. Rows that carry complete geometry, or whose stop is already beyond
-// the price, are left as they are. The tables test the tier rules; the gate
-// itself is covered in hunter_v7_rr_admission_113_test.go.
+// row does not carry a complete one (#113: the admission gate fails closed
+// on unknown RR, rr_unknown). Only absent pieces are filled, relative to
+// the row's own reference price: a stop 2.1% away and a target 10% away.
+// A row without any reference price gets V7RRReferencePrice 100. Rows
+// that carry complete geometry (invalidation AND targets) are left
+// exactly as they are — their gate outcomes are deliberate (e.g.
+// TestClassifyHunterV7CandidateTierDemotesBackendCappedRRInfeasible).
+// The tables test the tier rules; the gate itself is covered in
+// hunter_v7_rr_admission_113_test.go.
+//
+// U39: the neutral stop is 2.1%, not 2.2%. With the unraised TP cap
+// (3.0%), the 0.15-point fee and the 1.2 floor, the feasible stop band
+// is only [2.0%, 2.225%] wide; 2.1% gives fee-net RR
+// (3.0-0.15)/(2.1+0.15) = 1.27.
 func withNeutralRRGeometry(coin CandidateCoin) CandidateCoin {
-	g := HunterV7EffectiveExecutionGeometry(0, 0, 0, 0, true)
-	if _, _, ok := hunterV7BackendCappedRR(coin, g); ok {
+	if coin.V7Invalidation.Price > 0 && len(coin.V7Targets) > 0 {
 		return coin
 	}
 	price := hunterV7ReferencePrice(coin)
@@ -217,9 +222,15 @@ func withNeutralRRGeometry(coin CandidateCoin) CandidateCoin {
 	}
 	short := strings.EqualFold(coin.Direction, "SHORT")
 	if coin.V7Invalidation.Price <= 0 {
-		coin.V7Invalidation.Price = price * 0.978
+		// Only a MISSING stop is filled (at the neutral 2.1%). A stop
+		// the row carries explicitly is deliberate — tier rules read it
+		// (e.g. funding_reversal_stop_too_tight) and the gate's verdict
+		// on it is the row's own — so it is never moved here. Rows that
+		// want a promotion must carry a feasible stop themselves.
 		if short {
-			coin.V7Invalidation.Price = price * 1.022
+			coin.V7Invalidation.Price = price * 1.021
+		} else {
+			coin.V7Invalidation.Price = price * 0.979
 		}
 	}
 	if len(coin.V7Targets) == 0 {

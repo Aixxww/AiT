@@ -36,21 +36,21 @@ const (
 )
 
 type whaleShadowPoolEntry struct {
-	Symbol         string
-	AddedAt        time.Time
-	TakerAtEntry   float64
+	Symbol          string
+	AddedAt         time.Time
+	TakerAtEntry    float64
 	OIChangeAtEntry float64
-	PriceAtEntry   float64
-	ZoneLowAtEntry float64
-	ZonePosAtEntry float64
+	PriceAtEntry    float64
+	ZoneLowAtEntry  float64
+	ZonePosAtEntry  float64
 }
 
 type whaleShadowPool struct {
-	mu      sync.Mutex
-	entries map[string]*whaleShadowPoolEntry
-	watched int64
-	confirmed int64
-	expired   int64
+	mu          sync.Mutex
+	entries     map[string]*whaleShadowPoolEntry
+	watched     int64
+	confirmed   int64
+	expired     int64
 	invalidated int64
 }
 

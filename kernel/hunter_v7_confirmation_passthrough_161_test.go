@@ -234,7 +234,10 @@ func TestHunterV7PassThrough161NearConfirmWhalePromotes(t *testing.T) {
 		withScores(85, 90, 82, 0, 100),
 		withRiskLevel("LOW"),
 		withZone(0.03736, 0.03898),
-		withInvalidation(0.03741),
+		// U39: invalidation moved from 0.03741 (a 1.82% stop at the
+		// 0.038102 reference, feasible only under the removed
+		// stop-widening simulation) to 0.03730, a 2.10% stop.
+		withInvalidation(0.03730),
 		withTargets(local.V7Target{Price: 0.04419}),
 		withPriceCtx(&local.V7PriceContext{Last: 0.038102}),
 		withTaker(0.55),

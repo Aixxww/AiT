@@ -41,9 +41,10 @@ func TestCandidateRiskUsesClassProfile(t *testing.T) {
 	if rr, _, _ := hunterV7CandidateRisk(CandidateCoin{V7SignalClass: store.V7ClassTrigger}, g); rr != g.MinRR {
 		t.Fatalf("native trigger must keep the strategy RR, got %v", rr)
 	}
-	// TP cap 1.0 is raised to the feasible minimum (2.0+0.5)*1.5+0.25 = 4.0.
-	if _, _, tp := hunterV7CandidateRisk(CandidateCoin{V7SignalClass: store.V7ClassImpulse}, g); tp != 4.0 {
-		t.Fatalf("feasible TP cap = %v, want 4.0", tp)
+	// U39: the profile's TP cap 1.0 is used exactly as configured; the
+	// former feasibility raise to (2.0+0.5)*1.5+0.25 = 4.0 is removed.
+	if _, _, tp := hunterV7CandidateRisk(CandidateCoin{V7SignalClass: store.V7ClassImpulse}, g); tp != 1.0 {
+		t.Fatalf("profile TP cap = %v, want the configured 1.0 (U39: no feasibility raise)", tp)
 	}
 }
 

@@ -67,14 +67,15 @@ func TestNativeRRFallbackOnlyWhenUnset(t *testing.T) {
 	}
 }
 
-// The native floor also feeds the TP1-distance feasibility floor of the
-// shared geometry: (min stop 2.0 + drift 0.5) x floor + 0.25. With the
-// default limits the cap is 7.75% at 3.0 and 3.25% at 1.2.
-func TestNativeRRFloorFeedsTPCap(t *testing.T) {
-	if got := HunterV7EffectiveExecutionGeometry(3.0, 2.0, 0.5, 3.0, true).MaxTPMovePct; got != 7.75 {
-		t.Fatalf("TP cap at floor 3.0: %.2f, want 7.75", got)
+// U39: the native floor no longer feeds a TP1-distance feasibility
+// raise. The shared geometry keeps the configured cap (3.0%) at any
+// floor; candidates that cannot reach the floor under the real cap
+// fail their RR gate instead of inflating the cap.
+func TestNativeRRFloorDoesNotFeedTPCap(t *testing.T) {
+	if got := HunterV7EffectiveExecutionGeometry(3.0, 2.0, 0.5, 3.0, true).MaxTPMovePct; got != 3.0 {
+		t.Fatalf("TP cap at floor 3.0: %.2f, want the configured 3.0", got)
 	}
-	if got := HunterV7EffectiveExecutionGeometry(3.0, 2.0, 0.5, 1.2, true).MaxTPMovePct; got != 3.25 {
-		t.Fatalf("TP cap at floor 1.2: %.2f, want 3.25", got)
+	if got := HunterV7EffectiveExecutionGeometry(3.0, 2.0, 0.5, 1.2, true).MaxTPMovePct; got != 3.0 {
+		t.Fatalf("TP cap at floor 1.2: %.2f, want the configured 3.0", got)
 	}
 }

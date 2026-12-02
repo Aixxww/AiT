@@ -52,27 +52,27 @@ const (
 // V7StructureConfig carries every constant of plan §3 for one horizon
 // class. The zero value resolves to the FAST class via withDefaults.
 type V7StructureConfig struct {
-	Class             string  // "FAST" or "SWING" (label only)
-	TFSIntervalMs     int64   // structure timeframe
-	TFHIntervalMs     int64   // higher timeframe
-	PivotKTFS         int     // pivot half-window on TF_s (3 on 15m)
-	PivotKTFH         int     // pivot half-window on TF_h (2 on 1h/4h)
-	LookbackTFS       int     // trailing bars used on TF_s (96 = 24h of 15m)
-	LookbackTFH       int     // trailing bars used on TF_h (168 = 7d of 1h)
-	NoiseHorizonBars  int     // noise horizon h in TF_s bars (30m = 2 x 15m)
-	NoiseWindowBars   int     // bars of TF_s history for N_H (7d = 672 x 15m)
-	BufferATRMult     float64 // stop buffer = 0.30 * ATR14(TF_s)
-	WallClusterATR    float64 // wall clustering width = 0.5 * ATR14(TF_h)
-	FrontRunATRMult   float64 // target front-run f_c = 0.15 * ATR14(candidate TF)
-	TargetDropPct     float64 // drop targets closer than cost+0.25% (= 0.0040)
-	CostPct           float64 // cost_pct = 0.15%
-	DMinFloor         float64 // d_min floor = 0.80%
-	DMaxCap           float64 // d_max cap = 6.0%
-	DMaxATRMult       float64 // d_max = min(cap, 3.0 * ATR14(TF_h) / E)
-	SCSlackPct        float64 // S_C slack over N_H = 0.10%
-	TPCapPct          float64 // effective-TP cap (FAST 5%, SWING 10%)
-	RRMin             float64 // measured-RR admission floor (D1: 1.5)
-	ATRPeriod         int     // 14
+	Class            string  // "FAST" or "SWING" (label only)
+	TFSIntervalMs    int64   // structure timeframe
+	TFHIntervalMs    int64   // higher timeframe
+	PivotKTFS        int     // pivot half-window on TF_s (3 on 15m)
+	PivotKTFH        int     // pivot half-window on TF_h (2 on 1h/4h)
+	LookbackTFS      int     // trailing bars used on TF_s (96 = 24h of 15m)
+	LookbackTFH      int     // trailing bars used on TF_h (168 = 7d of 1h)
+	NoiseHorizonBars int     // noise horizon h in TF_s bars (30m = 2 x 15m)
+	NoiseWindowBars  int     // bars of TF_s history for N_H (7d = 672 x 15m)
+	BufferATRMult    float64 // stop buffer = 0.30 * ATR14(TF_s)
+	WallClusterATR   float64 // wall clustering width = 0.5 * ATR14(TF_h)
+	FrontRunATRMult  float64 // target front-run f_c = 0.15 * ATR14(candidate TF)
+	TargetDropPct    float64 // drop targets closer than cost+0.25% (= 0.0040)
+	CostPct          float64 // cost_pct = 0.15%
+	DMinFloor        float64 // d_min floor = 0.80%
+	DMaxCap          float64 // d_max cap = 6.0%
+	DMaxATRMult      float64 // d_max = min(cap, 3.0 * ATR14(TF_h) / E)
+	SCSlackPct       float64 // S_C slack over N_H = 0.10%
+	TPCapPct         float64 // effective-TP cap (FAST 5%, SWING 10%)
+	RRMin            float64 // measured-RR admission floor (D1: 1.5)
+	ATRPeriod        int     // 14
 }
 
 // V7FASTStructureConfig returns the §3.1 FAST class constants.
@@ -222,23 +222,23 @@ func (c V7StructureConfig) withDefaults() V7StructureConfig {
 // V7StructureInput is the full input to the geometry builder. Bars may
 // extend beyond DecisionTimeMs; they are filtered internally.
 type V7StructureInput struct {
-	Direction         V7Direction
-	EntryPrice        float64 // E: the single reference (executable) price
-	DecisionTimeMs    int64   // only bars closed at or before this time are used
-	BarsTFS           []V7StructureBar
-	BarsTFH           []V7StructureBar
-	Family            V7StructureFamilyClass
-	InvalidationPrice float64 // optional module invalidation price (0 = none)
-	InvalidationTimeMs int64  // optional; required for the pullback anchor rule
-	Config            V7StructureConfig
+	Direction          V7Direction
+	EntryPrice         float64 // E: the single reference (executable) price
+	DecisionTimeMs     int64   // only bars closed at or before this time are used
+	BarsTFS            []V7StructureBar
+	BarsTFH            []V7StructureBar
+	Family             V7StructureFamilyClass
+	InvalidationPrice  float64 // optional module invalidation price (0 = none)
+	InvalidationTimeMs int64   // optional; required for the pullback anchor rule
+	Config             V7StructureConfig
 }
 
 // V7StopCandidate is one entry of the stop menu (plan §2b: <= 3, with ID).
 type V7StopCandidate struct {
-	ID     string  `json:"id"` // "S_A" | "S_B" | "S_C"
-	Price  float64 `json:"price"`
+	ID      string  `json:"id"` // "S_A" | "S_B" | "S_C"
+	Price   float64 `json:"price"`
 	DistPct float64 `json:"dist_pct"` // |E - price| / E, in percent
-	Anchor string  `json:"anchor"`   // human-readable anchor description
+	Anchor  string  `json:"anchor"`   // human-readable anchor description
 }
 
 // V7TargetCandidate is one entry of the target menu (plan §2b: <= 4,
@@ -262,13 +262,13 @@ type V7StructurePlan struct {
 	EntryPrice float64 `json:"entry_price"`
 	Direction  string  `json:"direction"`
 
-	ATRTFS     float64 `json:"atr_tfs"`
-	ATRTFH     float64 `json:"atr_tfh"`
-	Buffer     float64 `json:"buffer"`
-	NoiseHPct  float64 `json:"noise_h_pct"` // N_H, percent
-	DMinPct    float64 `json:"d_min_pct"`
-	DMaxPct    float64 `json:"d_max_pct"`
-	SStruct    float64 `json:"s_struct"`
+	ATRTFS    float64 `json:"atr_tfs"`
+	ATRTFH    float64 `json:"atr_tfh"`
+	Buffer    float64 `json:"buffer"`
+	NoiseHPct float64 `json:"noise_h_pct"` // N_H, percent
+	DMinPct   float64 `json:"d_min_pct"`
+	DMaxPct   float64 `json:"d_max_pct"`
+	SStruct   float64 `json:"s_struct"`
 
 	StopCandidates   []V7StopCandidate   `json:"stop_candidates"`
 	TargetCandidates []V7TargetCandidate `json:"target_candidates"`

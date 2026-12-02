@@ -15,7 +15,7 @@ import (
 // pending entry's confirmation code is set directly (same package).
 
 func bar5m(open time.Time, h, l, c float64) datafetch.Kline {
-	return datafetch.Kline{OpenTime: open.UnixMilli(), CloseTime: open.Add(5 * time.Minute).UnixMilli() - 1, High: h, Low: l, Close: c}
+	return datafetch.Kline{OpenTime: open.UnixMilli(), CloseTime: open.Add(5*time.Minute).UnixMilli() - 1, High: h, Low: l, Close: c}
 }
 
 func registerConfirmEntry(t *testing.T, at *AutoTrader, code string, t0 time.Time) *hunterV7PendingEntry {

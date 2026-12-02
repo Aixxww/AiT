@@ -78,6 +78,15 @@ func b7MarketData(symbol string, price float64) *market.Data {
 func b7Trader() *AutoTrader {
 	at := testRiskAutoTrader()
 	at.config.StrategyConfig.CoinSource.SourceType = "hunter_v7"
+	// U39: explicit feasible geometry (production values). The shared
+	// testRiskAutoTrader defaults (MinRR 2 with the resolved 3.0 TP
+	// cap) are unsatisfiable by any honest geometry — the deleted
+	// cap-raise used to mask that; the promotion fixture below needs
+	// a geometry that can actually pass.
+	rc := &at.config.StrategyConfig.RiskControl
+	rc.MinRiskRewardRatio = 1.2
+	rc.MinStopLossPriceMovePct = 2.0
+	rc.MaxTakeProfitPriceMovePct = 3.0
 	at.strategyEngine = kernel.NewStrategyEngine(at.config.StrategyConfig)
 	return at
 }

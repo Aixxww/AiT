@@ -141,9 +141,9 @@ var v7SharedConfirmPredicates = map[string]v7ConfirmPredicate{
 // v7ConfirmPredicateAliases are codes that share another code's predicate
 // verbatim at scoring time. They are not live-verifiable codes of their own.
 var v7ConfirmPredicateAliases = map[string]string{
-	"taker_buy_15m_stays_above_0_52":  "taker_buy_15m_gt_0_52",
-	"oi_continues_inflow":             "oi_delta_1h_positive_or_quote_volume_expands",
-	"oi_or_volume_expands_with_price": "oi_delta_1h_positive_or_quote_volume_expands",
+	"taker_buy_15m_stays_above_0_52":   "taker_buy_15m_gt_0_52",
+	"oi_continues_inflow":              "oi_delta_1h_positive_or_quote_volume_expands",
+	"oi_or_volume_expands_with_price":  "oi_delta_1h_positive_or_quote_volume_expands",
 	"5m_or_15m_close_above_entry_zone": "5m_or_15m_close_above_trigger",
 }
 
@@ -525,18 +525,18 @@ func V7ClosedBarReenteredEntryZone(bar V7Bar, zone V7PriceZone, dir V7Direction)
 //   - Requires valid positive OHLC with positive bar range (High > Low); zero-
 //     range / flat bars fail closed.
 //   - Locality (both directions):
-//       1. Bar range overlaps the ORIGINAL entry zone [Lower, Upper]:
-//          High >= Lower && Low <= Upper
-//       2. Bar closes INSIDE the ORIGINAL entry zone:
-//          Lower <= Close <= Upper
-//      A bar entirely outside the original zone can never confirm, at any
-//      distance.
+//     1. Bar range overlaps the ORIGINAL entry zone [Lower, Upper]:
+//     High >= Lower && Low <= Upper
+//     2. Bar closes INSIDE the ORIGINAL entry zone:
+//     Lower <= Close <= Upper
+//     A bar entirely outside the original zone can never confirm, at any
+//     distance.
 //   - SHORT:
-//       3. Bearish close: Close < Open
-//       4. Lower-half close (rejection off bar high): (High - Close) / (High - Low) >= 0.50
+//     3. Bearish close: Close < Open
+//     4. Lower-half close (rejection off bar high): (High - Close) / (High - Low) >= 0.50
 //   - LONG (exact mirror):
-//       3. Bullish close: Close > Open
-//       4. Upper-half close (rejection off bar low): (Close - Low) / (High - Low) >= 0.50
+//     3. Bullish close: Close > Open
+//     4. Upper-half close (rejection off bar low): (Close - Low) / (High - Low) >= 0.50
 //
 // When neither timeframe carries a closed bar with OHLC, returns (failed, true)
 // so all stages fail closed consistently with v7ClosedBarThroughEdgePredicate.

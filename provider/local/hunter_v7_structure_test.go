@@ -341,7 +341,7 @@ func TestV7StructurePlanIntegration(t *testing.T) {
 			SetupType:    V7SetupDisplacementLong, // FAST class: 15m/1h bars
 			EntryZone:    V7PriceZone{Lower: 99, Upper: 101},
 			Invalidation: V7InvalidationRule{Price: 99}, // nearer than the 98 anchor: anchor stands
-			TP0Price:     101, // legacy placeholder; structure must override
+			TP0Price:     101,                           // legacy placeholder; structure must override
 		}
 	}
 

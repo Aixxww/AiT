@@ -84,8 +84,8 @@ func (p *v7FamilyImpairmentProvider) resolve(setupType, direction string) (kerne
 	}
 
 	verdict := kernel.HunterV7FamilyImpairment{
-		Impaired: store.V7FamilyImpaired(stats),
-		N:        stats.N,
+		Impaired:   store.V7FamilyImpaired(stats),
+		N:          stats.N,
 		AvgFeeNetR: stats.AvgFeeNetR,
 	}
 	if stats.N > 0 {

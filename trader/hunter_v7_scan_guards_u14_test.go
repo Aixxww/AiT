@@ -258,14 +258,14 @@ func TestU14_LiveOpenGuardByteIdentical_RangeExpansionShort(t *testing.T) {
 	at := newU14GuardAutoTrader(nil)
 	zone := local.V7PriceZone{Lower: 100, Upper: 110}
 	cand := kernel.CandidateCoin{
-		Symbol:          "REUSDT",
-		Direction:       "SHORT",
-		V7SignalID:      "sig-u14-re",
-		V7SetupType:     "range_expansion_event",
-		V7ExecutionTier: "EXECUTABLE",
-		V7EntryZone:     zone,
-		V7PriceContext:  &local.V7PriceContext{Last: 108.5},
-		V7Readiness:     &local.V7ExecutionReadiness{EntryZonePos: 85.0},
+		Symbol:           "REUSDT",
+		Direction:        "SHORT",
+		V7SignalID:       "sig-u14-re",
+		V7SetupType:      "range_expansion_event",
+		V7ExecutionTier:  "EXECUTABLE",
+		V7EntryZone:      zone,
+		V7PriceContext:   &local.V7PriceContext{Last: 108.5},
+		V7Readiness:      &local.V7ExecutionReadiness{EntryZonePos: 85.0},
 		V7DerivativesCtx: &local.V7DerivativesContext{TakerBuy15m: 0.42},
 	}
 	geom := kernel.HunterV7ExecutionGeometryForConfig(at.config.StrategyConfig)
