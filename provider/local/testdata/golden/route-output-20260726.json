@@ -243,7 +243,7 @@
    },
    "targets": [
     {
-     "price": 0.013786238941418205,
+     "price": 0.013419565000000001,
      "reason": "tp1_median_1.5R_atr_structure"
     },
     {
@@ -364,8 +364,8 @@
    "tp0_rr": 0.34903611997607564,
    "tp0_time_window": "5m-30m",
    "tp0_method": "nearest_0.8R_vwap_bb_atr",
-   "tp1_price": 0.013786238941418205,
-   "tp1_rr": 1.5,
+   "tp1_price": 0.013419565000000001,
+   "tp1_rr": 0.16738636310952093,
    "tp1_time_window": "1h-4h",
    "tp1_method": "median_1.5R_atr_structure",
    "tp2_price": 0.015114702851971152,
@@ -671,12 +671,12 @@
    },
    "targets": [
     {
-     "price": 1.1970146995878672,
-     "reason": "TP0 quick"
+     "price": 1.1741,
+     "reason": "tp1_median_1.5R_atr_structure"
     },
     {
-     "price": 1.2133414236934015,
-     "reason": "tp1_median_1.5R_atr_structure"
+     "price": 1.1970146995878672,
+     "reason": "TP0 quick"
     },
     {
      "price": 1.2183775617272508,
@@ -811,8 +811,8 @@
    "tp0_rr": 0.4928103536829774,
    "tp0_time_window": "5m-30m",
    "tp0_method": "tp0_dynamic",
-   "tp1_price": 1.2133414236934015,
-   "tp1_rr": 1.499999999999996,
+   "tp1_price": 1.1741,
+   "tp1_rr": 0.12329726239011982,
    "tp1_time_window": "1h-4h",
    "tp1_method": "median_1.5R_atr_structure",
    "tp2_price": 1.2896072052773122,
@@ -1289,7 +1289,7 @@
    },
    "targets": [
     {
-     "price": 0.004187666331484846,
+     "price": 0.00423708,
      "reason": "tp1_median_1.5R_atr_structure"
     },
     {
@@ -1416,8 +1416,8 @@
    "tp0_rr": 0.7687573821202662,
    "tp0_time_window": "5m-30m",
    "tp0_method": "tp0_dynamic",
-   "tp1_price": 0.004187666331484846,
-   "tp1_rr": 1.5000000000000064,
+   "tp1_price": 0.00423708,
+   "tp1_rr": 0.7617671060912599,
    "tp1_time_window": "1h-4h",
    "tp1_method": "median_1.5R_atr_structure",
    "tp2_price": 0.003895932334709873,
@@ -4309,12 +4309,12 @@
    },
    "targets": [
     {
-     "price": 1.1970146995878672,
-     "reason": "TP0 quick"
+     "price": 1.1741,
+     "reason": "tp1_median_1.5R_atr_structure"
     },
     {
-     "price": 1.2133414236934015,
-     "reason": "tp1_median_1.5R_atr_structure"
+     "price": 1.1970146995878672,
+     "reason": "TP0 quick"
     },
     {
      "price": 1.2183775617272508,
@@ -4449,8 +4449,8 @@
    "tp0_rr": 0.4928103536829774,
    "tp0_time_window": "5m-30m",
    "tp0_method": "tp0_dynamic",
-   "tp1_price": 1.2133414236934015,
-   "tp1_rr": 1.499999999999996,
+   "tp1_price": 1.1741,
+   "tp1_rr": 0.12329726239011982,
    "tp1_time_window": "1h-4h",
    "tp1_method": "median_1.5R_atr_structure",
    "tp2_price": 1.2896072052773122,
@@ -6848,7 +6848,7 @@
    },
    "targets": [
     {
-     "price": 0.004187666331484846,
+     "price": 0.00423708,
      "reason": "tp1_median_1.5R_atr_structure"
     },
     {
@@ -6975,8 +6975,8 @@
    "tp0_rr": 0.7687573821202662,
    "tp0_time_window": "5m-30m",
    "tp0_method": "tp0_dynamic",
-   "tp1_price": 0.004187666331484846,
-   "tp1_rr": 1.5000000000000064,
+   "tp1_price": 0.00423708,
+   "tp1_rr": 0.7617671060912599,
    "tp1_time_window": "1h-4h",
    "tp1_method": "median_1.5R_atr_structure",
    "tp2_price": 0.003895932334709873,
@@ -9415,7 +9415,7 @@
    },
    "targets": [
     {
-     "price": 0.013786238941418205,
+     "price": 0.013419565000000001,
      "reason": "tp1_median_1.5R_atr_structure"
     },
     {
@@ -9536,8 +9536,8 @@
    "tp0_rr": 0.34903611997607564,
    "tp0_time_window": "5m-30m",
    "tp0_method": "nearest_0.8R_vwap_bb_atr",
-   "tp1_price": 0.013786238941418205,
-   "tp1_rr": 1.5,
+   "tp1_price": 0.013419565000000001,
+   "tp1_rr": 0.16738636310952093,
    "tp1_time_window": "1h-4h",
    "tp1_method": "median_1.5R_atr_structure",
    "tp2_price": 0.015114702851971152,
