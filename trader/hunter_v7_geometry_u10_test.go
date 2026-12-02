@@ -690,12 +690,21 @@ func TestU10b_LiveOpenGuardAndU9FirePathZoneCheck(t *testing.T) {
 			pendingEntryKey("U9FIREUSDT", "short"): buildPending(99.0), // stale decision.Price out-of-band!
 		}
 		atPass.conditional.bars = func(string) []datafetch.Kline {
-			return []datafetch.Kline{bar(m, 100.2, 99.5, 99.60)}
+			return []datafetch.Kline{
+				bar(m, 100.2, 99.5, 99.60),
+				bar(m.Add(time.Minute), 100.1, 99.55, 99.75),
+				bar(m.Add(2*time.Minute), 100.0, 99.52, 99.70),
+				bar(m.Add(3*time.Minute), 99.9, 99.51, 99.65),
+				bar(m.Add(4*time.Minute), 99.8, 99.5, 99.60),
+			}
+		}
+		atPass.conditional.barsByTF = func(string, string) []datafetch.Kline {
+			return []datafetch.Kline{bar5m(m, 100.2, 99.5, 99.60)}
 		}
 		atPass.conditional.latest = func(string) *datafetch.SymbolSnapshot {
 			return &datafetch.SymbolSnapshot{Symbol: "U9FIREUSDT", Price: 99.60, Timestamp: time.Now().Add(-2 * time.Second)}
 		}
-		atPass.checkHunterV7ConditionalEntries(m.Add(time.Minute + 5*time.Second))
+		atPass.checkHunterV7ConditionalEntries(m.Add(5*time.Minute + 5*time.Second))
 		if execCallsPass != 1 {
 			t.Fatalf("U9 fire with stale out-of-band decision.Price but in-band fire price 99.60 must pass, execCalls=%d", execCallsPass)
 		}
@@ -711,12 +720,21 @@ func TestU10b_LiveOpenGuardAndU9FirePathZoneCheck(t *testing.T) {
 			pendingEntryKey("U9FIREUSDT", "short"): buildPending(101.0), // stale decision.Price in-zone!
 		}
 		atBlock.conditional.bars = func(string) []datafetch.Kline {
-			return []datafetch.Kline{bar(m, 100.1, 98.9, 99.0)}
+			return []datafetch.Kline{
+				bar(m, 100.1, 98.9, 99.0),
+				bar(m.Add(time.Minute), 100.0, 98.95, 99.20),
+				bar(m.Add(2*time.Minute), 99.8, 98.92, 99.10),
+				bar(m.Add(3*time.Minute), 99.6, 98.91, 99.05),
+				bar(m.Add(4*time.Minute), 99.4, 98.9, 99.0),
+			}
+		}
+		atBlock.conditional.barsByTF = func(string, string) []datafetch.Kline {
+			return []datafetch.Kline{bar5m(m, 100.1, 98.9, 99.0)}
 		}
 		atBlock.conditional.latest = func(string) *datafetch.SymbolSnapshot {
 			return &datafetch.SymbolSnapshot{Symbol: "U9FIREUSDT", Price: 99.0, Timestamp: time.Now().Add(-2 * time.Second)}
 		}
-		atBlock.checkHunterV7ConditionalEntries(m.Add(time.Minute + 5*time.Second))
+		atBlock.checkHunterV7ConditionalEntries(m.Add(5*time.Minute + 5*time.Second))
 		if execCallsBlock != 0 {
 			t.Fatalf("U9 fire with stale in-zone decision.Price but out-of-band fire price 99.0 must block before exec, execCalls=%d", execCallsBlock)
 		}
@@ -848,12 +866,21 @@ func TestU10b_LiveOpenGuardAndU9FirePathZoneCheck(t *testing.T) {
 			pendingEntryKey("BRKU9USDT", "short"): buildPending(101.0, 2.0),
 		}
 		atBlock.conditional.bars = func(string) []datafetch.Kline {
-			return []datafetch.Kline{bar(m, 100.1, 98.9, 99.0)}
+			return []datafetch.Kline{
+				bar(m, 100.1, 98.9, 99.0),
+				bar(m.Add(time.Minute), 100.0, 98.95, 99.20),
+				bar(m.Add(2*time.Minute), 99.8, 98.92, 99.10),
+				bar(m.Add(3*time.Minute), 99.6, 98.91, 99.05),
+				bar(m.Add(4*time.Minute), 99.4, 98.9, 99.0),
+			}
+		}
+		atBlock.conditional.barsByTF = func(string, string) []datafetch.Kline {
+			return []datafetch.Kline{bar5m(m, 100.1, 98.9, 99.0)}
 		}
 		atBlock.conditional.latest = func(string) *datafetch.SymbolSnapshot {
 			return &datafetch.SymbolSnapshot{Symbol: "BRKU9USDT", Price: 99.0, Timestamp: time.Now().Add(-2 * time.Second)}
 		}
-		atBlock.checkHunterV7ConditionalEntries(m.Add(time.Minute + 5*time.Second))
+		atBlock.checkHunterV7ConditionalEntries(m.Add(5*time.Minute + 5*time.Second))
 		if execCallsBlock != 0 {
 			t.Fatalf("breakdown_momentum_short U9 fire beyond band (99.0 < 99.293) must block before exec even with in-zone stale decision.Price=101.0, execCalls=%d", execCallsBlock)
 		}
@@ -870,12 +897,21 @@ func TestU10b_LiveOpenGuardAndU9FirePathZoneCheck(t *testing.T) {
 			pendingEntryKey("BRKU9USDT", "short"): buildPending(101.0, 0),
 		}
 		atZeroATR.conditional.bars = func(string) []datafetch.Kline {
-			return []datafetch.Kline{bar(m, 100.2, 99.5, 99.60)}
+			return []datafetch.Kline{
+				bar(m, 100.2, 99.5, 99.60),
+				bar(m.Add(time.Minute), 100.1, 99.55, 99.75),
+				bar(m.Add(2*time.Minute), 100.0, 99.52, 99.70),
+				bar(m.Add(3*time.Minute), 99.9, 99.51, 99.65),
+				bar(m.Add(4*time.Minute), 99.8, 99.5, 99.60),
+			}
+		}
+		atZeroATR.conditional.barsByTF = func(string, string) []datafetch.Kline {
+			return []datafetch.Kline{bar5m(m, 100.2, 99.5, 99.60)}
 		}
 		atZeroATR.conditional.latest = func(string) *datafetch.SymbolSnapshot {
 			return &datafetch.SymbolSnapshot{Symbol: "BRKU9USDT", Price: 99.60, Timestamp: time.Now().Add(-2 * time.Second)}
 		}
-		atZeroATR.checkHunterV7ConditionalEntries(m.Add(time.Minute + 5*time.Second))
+		atZeroATR.checkHunterV7ConditionalEntries(m.Add(5*time.Minute + 5*time.Second))
 		if execCallsZeroATR != 0 {
 			t.Fatalf("breakdown_momentum_short U9 fire with zero ATR below raw lower must fail closed, execCalls=%d", execCallsZeroATR)
 		}
@@ -891,12 +927,21 @@ func TestU10b_LiveOpenGuardAndU9FirePathZoneCheck(t *testing.T) {
 			pendingEntryKey("BRKU9USDT", "short"): buildPending(101.0, 2.0),
 		}
 		atPass.conditional.bars = func(string) []datafetch.Kline {
-			return []datafetch.Kline{bar(m, 100.2, 99.5, 99.60)}
+			return []datafetch.Kline{
+				bar(m, 100.2, 99.5, 99.60),
+				bar(m.Add(time.Minute), 100.1, 99.55, 99.75),
+				bar(m.Add(2*time.Minute), 100.0, 99.52, 99.70),
+				bar(m.Add(3*time.Minute), 99.9, 99.51, 99.65),
+				bar(m.Add(4*time.Minute), 99.8, 99.5, 99.60),
+			}
+		}
+		atPass.conditional.barsByTF = func(string, string) []datafetch.Kline {
+			return []datafetch.Kline{bar5m(m, 100.2, 99.5, 99.60)}
 		}
 		atPass.conditional.latest = func(string) *datafetch.SymbolSnapshot {
 			return &datafetch.SymbolSnapshot{Symbol: "BRKU9USDT", Price: 99.60, Timestamp: time.Now().Add(-2 * time.Second)}
 		}
-		atPass.checkHunterV7ConditionalEntries(m.Add(time.Minute + 5*time.Second))
+		atPass.checkHunterV7ConditionalEntries(m.Add(5*time.Minute + 5*time.Second))
 		if execCallsPass != 1 {
 			t.Fatalf("breakdown_momentum_short U9 fire within band (99.60 >= 99.293) with realistic ATR must pass, execCalls=%d", execCallsPass)
 		}

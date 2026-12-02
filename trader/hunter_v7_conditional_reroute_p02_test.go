@@ -703,7 +703,7 @@ func TestP02Reroute_EndToEndFireCancelExpireAndRestart(t *testing.T) {
 	st := newLifecycleStore(t)
 
 	t.Run("fires_through_real_open_path_and_keeps_provenance", func(t *testing.T) {
-		// Trigger = 0.0138168; firing 1m bar closes at 0.013816 (<= trigger,
+		// Trigger = 0.0138168; the confirming 5m bar closes at 0.013816 (<= trigger,
 		// within 0.45% micro consistency & 0.5% drift of decisionPx=0.013877 -> 0.440%).
 		fireClose := 0.013816
 		stubCoinAnkMarketTransport(t, fireClose)
@@ -720,8 +720,16 @@ func TestP02Reroute_EndToEndFireCancelExpireAndRestart(t *testing.T) {
 
 		at.conditional.bars = func(string) []datafetch.Kline {
 			return []datafetch.Kline{
-				bar(m, 0.013890, 0.013810, 0.013840),                  // intrabar dip below trigger, closed above -> no fire
-				bar(m.Add(time.Minute), 0.013845, 0.013805, fireClose), // 1m close <= trigger -> fire!
+				bar(m, 0.013890, 0.013810, 0.013840),                    // intrabar dip below trigger, closed above -> no fire
+				bar(m.Add(time.Minute), 0.013845, 0.013805, fireClose), // 1m close <= trigger: no fire under U35 (5m confirmation required)
+				bar(m.Add(2*time.Minute), 0.013850, 0.013808, 0.013830),
+				bar(m.Add(3*time.Minute), 0.013845, 0.013806, 0.013825),
+				bar(m.Add(4*time.Minute), 0.013840, 0.013805, fireClose),
+			}
+		}
+		at.conditional.barsByTF = func(string, string) []datafetch.Kline {
+			return []datafetch.Kline{
+				bar5m(m, 0.013890, 0.013805, fireClose), // closed 5m close <= trigger -> fire!
 			}
 		}
 		at.conditional.latest = func(string) *datafetch.SymbolSnapshot {
@@ -731,11 +739,11 @@ func TestP02Reroute_EndToEndFireCancelExpireAndRestart(t *testing.T) {
 		// After bar m only: no fire yet.
 		at.checkHunterV7ConditionalEntries(m.Add(time.Minute + 5*time.Second))
 		if ft.opens != 0 || len(at.pendingConditionalEntries()) != 1 {
-			t.Fatalf("intrabar touch without 1m close must not fire")
+			t.Fatalf("intrabar touch without a closed 5m confirmation must not fire")
 		}
 
-		// After bar m+1 closes below trigger: fires through real executeOpenShortWithRecord!
-		at.checkHunterV7ConditionalEntries(m.Add(2*time.Minute + 5*time.Second))
+		// After the 5m bar starting at m closes below trigger: fires through real executeOpenShortWithRecord!
+		at.checkHunterV7ConditionalEntries(m.Add(5*time.Minute + 5*time.Second))
 		if len(at.pendingConditionalEntries()) != 0 {
 			t.Fatalf("fired entry must leave pending queue")
 		}
@@ -806,12 +814,21 @@ func TestP02Reroute_EndToEndFireCancelExpireAndRestart(t *testing.T) {
 			t.Fatalf("reroute failed")
 		}
 		at.conditional.bars = func(string) []datafetch.Kline {
-			return []datafetch.Kline{bar(m, 0.013850, 0.013805, 0.013816)}
+			return []datafetch.Kline{
+				bar(m, 0.013850, 0.013805, 0.013816),
+				bar(m.Add(time.Minute), 0.013848, 0.013806, 0.013820),
+				bar(m.Add(2*time.Minute), 0.013846, 0.013807, 0.013822),
+				bar(m.Add(3*time.Minute), 0.013844, 0.013806, 0.013818),
+				bar(m.Add(4*time.Minute), 0.013842, 0.013805, 0.013816),
+			}
+		}
+		at.conditional.barsByTF = func(string, string) []datafetch.Kline {
+			return []datafetch.Kline{bar5m(m, 0.013850, 0.013805, 0.013816)}
 		}
 		at.conditional.latest = func(string) *datafetch.SymbolSnapshot {
 			return &datafetch.SymbolSnapshot{Symbol: bless.symbol, Price: 0.013816, Timestamp: time.Now().Add(-60 * time.Second)}
 		}
-		at.checkHunterV7ConditionalEntries(m.Add(time.Minute + 5*time.Second))
+		at.checkHunterV7ConditionalEntries(m.Add(5*time.Minute + 5*time.Second))
 		if ft.opens != 0 {
 			t.Fatalf("stale fire-time snapshot must block execution, got opens=%d", ft.opens)
 		}
@@ -843,9 +860,18 @@ func TestP02Reroute_EndToEndFireCancelExpireAndRestart(t *testing.T) {
 			t.Fatalf("nil fire-time snapshot must not look fresh: %+v", fc.V7DataFreshness)
 		}
 		at.conditional.bars = func(string) []datafetch.Kline {
-			return []datafetch.Kline{bar(m, 0.013850, 0.013805, 0.013816)}
+			return []datafetch.Kline{
+				bar(m, 0.013850, 0.013805, 0.013816),
+				bar(m.Add(time.Minute), 0.013848, 0.013806, 0.013820),
+				bar(m.Add(2*time.Minute), 0.013846, 0.013807, 0.013822),
+				bar(m.Add(3*time.Minute), 0.013844, 0.013806, 0.013818),
+				bar(m.Add(4*time.Minute), 0.013842, 0.013805, 0.013816),
+			}
 		}
-		at.checkHunterV7ConditionalEntries(m.Add(time.Minute + 5*time.Second))
+		at.conditional.barsByTF = func(string, string) []datafetch.Kline {
+			return []datafetch.Kline{bar5m(m, 0.013850, 0.013805, 0.013816)}
+		}
+		at.checkHunterV7ConditionalEntries(m.Add(5*time.Minute + 5*time.Second))
 		if ft.opens != 0 {
 			t.Fatalf("nil fire-time snapshot on high_volatility must block execution, got opens=%d", ft.opens)
 		}
@@ -926,12 +952,21 @@ func TestP02Reroute_EndToEndFireCancelExpireAndRestart(t *testing.T) {
 					bookFake.bookErr = errors.New("orderbook unavailable at fire time")
 				}
 				at.conditional.bars = func(string) []datafetch.Kline {
-					return []datafetch.Kline{bar(m, 0.013850, 0.013805, fireClose)}
+					return []datafetch.Kline{
+						bar(m, 0.013850, 0.013805, fireClose),
+						bar(m.Add(time.Minute), 0.013848, 0.013806, 0.013820),
+						bar(m.Add(2*time.Minute), 0.013846, 0.013807, 0.013822),
+						bar(m.Add(3*time.Minute), 0.013844, 0.013806, 0.013818),
+						bar(m.Add(4*time.Minute), 0.013842, 0.013805, fireClose),
+					}
+				}
+				at.conditional.barsByTF = func(string, string) []datafetch.Kline {
+					return []datafetch.Kline{bar5m(m, 0.013850, 0.013805, fireClose)}
 				}
 				at.conditional.latest = func(string) *datafetch.SymbolSnapshot {
 					return &datafetch.SymbolSnapshot{Symbol: bless.symbol, Price: fireClose, Timestamp: time.Now().Add(-2 * time.Second)}
 				}
-				at.checkHunterV7ConditionalEntries(m.Add(time.Minute + 5*time.Second))
+				at.checkHunterV7ConditionalEntries(m.Add(5*time.Minute + 5*time.Second))
 				if bookFake.bookCalls <= callsAfterReg || atomic.LoadInt64(&restCalls) <= restAfterReg {
 					t.Fatalf("fire-time guard must re-run book+REST refresh evidence collection (book=%d afterReg=%d, rest=%d afterReg=%d)",
 						bookFake.bookCalls, callsAfterReg, atomic.LoadInt64(&restCalls), restAfterReg)
@@ -1012,12 +1047,18 @@ func TestP02Reroute_EndToEndFireCancelExpireAndRestart(t *testing.T) {
 		at2.conditional.bars = func(string) []datafetch.Kline {
 			return []datafetch.Kline{
 				bar(m.Add(3*time.Minute), 0.013840, 0.013805, fireClose),
+				bar(m.Add(4*time.Minute), 0.013840, 0.013805, fireClose),
+			}
+		}
+		at2.conditional.barsByTF = func(string, string) []datafetch.Kline {
+			return []datafetch.Kline{
+				bar5m(m, 0.013890, 0.013805, fireClose),
 			}
 		}
 		at2.conditional.latest = func(string) *datafetch.SymbolSnapshot {
 			return &datafetch.SymbolSnapshot{Symbol: bless.symbol, Price: fireClose, Timestamp: time.Now().Add(-2 * time.Second)}
 		}
-		at2.checkHunterV7ConditionalEntries(m.Add(4*time.Minute + 5*time.Second))
+		at2.checkHunterV7ConditionalEntries(m.Add(5*time.Minute + 5*time.Second))
 		if ft2.opens != 1 || len(at2.pendingConditionalEntries()) != 0 {
 			t.Fatalf("restarted rerouted entry failed to fire: opens=%d pending=%d", ft2.opens, len(at2.pendingConditionalEntries()))
 		}

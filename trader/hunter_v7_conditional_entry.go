@@ -494,8 +494,13 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 		}
 	}
 	if opts.ReroutedFromGuard {
-		logger.Infof("  ⏳ [HUNTER V7 CONDITIONAL] %s %s pending (rerouted_conditional_entry blocker=%s): enters on a 1m close through %.8f, cancelled at %.8f, expires %s",
-			decision.Symbol, side, opts.ReroutedBlockCode, trigger, inval, p.ExpiresAt.Format(time.RFC3339))
+		if ctf, ok := hunterV7ConfirmTF(opts.ReroutedBlockCode); ok {
+			logger.Infof("  ⏳ [HUNTER V7 CONDITIONAL] %s %s pending (rerouted_conditional_entry blocker=%s): enters on a closed %s close through %.8f, cancelled at %.8f, expires %s",
+				decision.Symbol, side, opts.ReroutedBlockCode, ctf, trigger, inval, p.ExpiresAt.Format(time.RFC3339))
+		} else {
+			logger.Infof("  ⏳ [HUNTER V7 CONDITIONAL] %s %s pending (rerouted_conditional_entry blocker=%s): enters on a 1m close through %.8f, cancelled at %.8f, expires %s",
+				decision.Symbol, side, opts.ReroutedBlockCode, trigger, inval, p.ExpiresAt.Format(time.RFC3339))
+		}
 	} else if isLadderPullback {
 		logger.Infof("  ⏳ [HUNTER V7 CONDITIONAL] %s %s pending (%s): enters after zone re-entry through %.8f + closed 5m/15m rejection, cancelled at %.8f, expires %s",
 			decision.Symbol, side, store.LifecycleEntrySourceLadderReboundPullback, trigger, inval, p.ExpiresAt.Format(time.RFC3339))
@@ -577,10 +582,28 @@ func (at *AutoTrader) checkHunterV7ConditionalEntries(now time.Time) {
 		bars := append([]datafetch.Kline(nil), at.conditionalBars(p.Decision.Symbol)...)
 		sort.Slice(bars, func(i, j int) bool { return bars[i].OpenTime < bars[j].OpenTime })
 		long := p.Side == "long"
+		// U35 C5a: an entry registered with a 5m_or_15m closed-bar confirmation
+		// code fires only on a CLOSED bar of that timeframe closing through the
+		// trigger — never on the legacy 1m close-through, which silently
+		// downgraded the registered confirmation standard (ICNT case).
+		confirmCode := p.LLMTriggerCode
+		if confirmCode == "" {
+			confirmCode = p.ReroutedBlockCode // guard-rerouted entries carry the code here
+		}
+		confirmTF, needsConfirm := hunterV7ConfirmTF(confirmCode)
+		var confirmBar *datafetch.Kline
+		var confirmCloseMs, confirmLatestMs int64
+		if needsConfirm {
+			confirmBar, confirmCloseMs, confirmLatestMs = at.hunterV7ConfirmBar(p, confirmTF, long, nowMs)
+		}
+		resolved := false
 		for _, b := range bars {
 			// completed, unseen, and closed after registration
 			if b.CloseTime <= 0 || b.CloseTime >= nowMs || b.CloseTime <= p.LastBarClose || b.CloseTime <= p.CreatedAt.UnixMilli() {
 				continue
+			}
+			if needsConfirm && confirmBar != nil && b.CloseTime > confirmCloseMs {
+				break // invalidation is only checked up to the confirmation close
 			}
 			p.LastBarClose = b.CloseTime
 			if (long && b.Low <= p.Invalidation) || (!long && b.High >= p.Invalidation) {
@@ -588,10 +611,21 @@ func (at *AutoTrader) checkHunterV7ConditionalEntries(now time.Time) {
 				pinsDirty = true
 				logger.Infof("  ✖ [HUNTER V7 CONDITIONAL] %s %s cancelled: invalidation %.8f touched before the trigger", p.Decision.Symbol, p.Side, p.Invalidation)
 				at.closePendingEntryRecord(p, store.LifecycleStatusEntryCancelled, "invalidation touched before the trigger")
+				resolved = true
 				break
 			}
 			if !p.ArmedAt.IsZero() && b.CloseTime <= p.ArmedAt.UnixMilli() {
 				continue // AUD-C6: a candle from before the re-arm can cancel, never fire
+			}
+			if needsConfirm {
+				if confirmBar != nil && b.CloseTime >= confirmCloseMs {
+					if at.resolveHunterV7ConfirmFire(p, k, confirmTF, confirmBar, confirmCloseMs, &fire) {
+						pinsDirty = true
+					}
+					resolved = true
+					break
+				}
+				continue // a 1m cross never fires a confirm-type entry
 			}
 			if (long && b.Close >= p.Trigger) || (!long && b.Close <= p.Trigger) {
 				delete(at.conditional.pending, k) // removed before sending: executes at most once
@@ -599,8 +633,23 @@ func (at *AutoTrader) checkHunterV7ConditionalEntries(now time.Time) {
 				firedCopy := *p
 				firedCopy.FiredBarClose = b.Close
 				firedCopy.FiredBarCloseTime = b.CloseTime
+				firedCopy.FiredBarTF = "1m"
 				fire = append(fire, firedCopy)
+				resolved = true
 				break
+			}
+		}
+		if needsConfirm && !resolved {
+			if confirmBar != nil && p.LastBarClose >= confirmCloseMs {
+				// The 1m series has a gap at the confirmation close: the scan
+				// above could not run past it, but the watermark proves 1m
+				// processing already reached the confirmation close in an
+				// earlier pass without an invalidation touch.
+				if at.resolveHunterV7ConfirmFire(p, k, confirmTF, confirmBar, confirmCloseMs, &fire) {
+					pinsDirty = true
+				}
+			} else if confirmBar == nil && confirmLatestMs > p.Last5mBarClose {
+				p.Last5mBarClose = confirmLatestMs
 			}
 		}
 	}
@@ -611,6 +660,123 @@ func (at *AutoTrader) checkHunterV7ConditionalEntries(now time.Time) {
 	for i := range fire {
 		at.executeHunterV7PendingEntry(&fire[i])
 	}
+}
+
+// hunterV7ChaseCollarStopFraction caps how far past the trigger a
+// confirmation close may land, as a fraction of the planned stop distance,
+// before the fire is cancelled instead of chased (U35 C5a hardening).
+const hunterV7ChaseCollarStopFraction = 0.35
+
+// hunterV7ConfirmTF maps a registered closed-bar confirmation code to the
+// single timeframe the backend must honor. The LLM-facing vocabulary is a
+// "5m_or_15m" disjunction, but a 5m close always precedes a 15m close, so
+// the binding semantics is 5m; keeping the disjunction at execution time
+// would be dead code (U35 C5a). Codes outside the closed-bar family —
+// including an empty code — keep the legacy 1m close-through semantics.
+func hunterV7ConfirmTF(code string) (string, bool) {
+	switch code {
+	case "5m_or_15m_close_above_trigger", "5m_or_15m_close_below_trigger",
+		"5m_or_15m_close_through_breakout_level", "5m_or_15m_close_above_entry_zone":
+		return "5m", true
+	}
+	return "", false
+}
+
+// hunterV7ConfirmBar returns the earliest post-registration CLOSED bar of
+// the confirmation timeframe that closes through the trigger, its close
+// time, and the close time of the latest closed bar of that timeframe seen
+// (for watermark advancement when nothing crossed yet).
+func (at *AutoTrader) hunterV7ConfirmBar(p *hunterV7PendingEntry, tf string, long bool, nowMs int64) (*datafetch.Kline, int64, int64) {
+	raw := append([]datafetch.Kline(nil), at.conditionalBarsTF(p.Decision.Symbol, tf)...)
+	sort.Slice(raw, func(i, j int) bool { return raw[i].OpenTime < raw[j].OpenTime })
+	closed := local.V7ClosedKlinesForTF(raw, tf, nowMs)
+	var found *datafetch.Kline
+	var foundMs, latestMs int64
+	createdMs := p.CreatedAt.UnixMilli()
+	for i := range closed {
+		ct := pullbackBarCloseMs(closed[i], tf)
+		if ct <= 0 || ct >= nowMs || ct <= p.Last5mBarClose || ct <= createdMs {
+			continue
+		}
+		if ct > latestMs {
+			latestMs = ct
+		}
+		if !p.ArmedAt.IsZero() && ct <= p.ArmedAt.UnixMilli() {
+			continue // AUD-C6: a candle from before the re-arm can never fire
+		}
+		if found == nil && ((long && closed[i].Close >= p.Trigger) || (!long && closed[i].Close <= p.Trigger)) {
+			b := closed[i]
+			found, foundMs = &b, ct
+		}
+	}
+	return found, foundMs, latestMs
+}
+
+// resolveHunterV7ConfirmFire applies the chase collar and, when it passes,
+// stages a confirm-type pending entry for execution on its confirmation
+// bar. The caller owns pinsDirty bookkeeping. Returns true when the entry
+// left the pending map (fired or collar-cancelled).
+func (at *AutoTrader) resolveHunterV7ConfirmFire(p *hunterV7PendingEntry, key, tf string, bar *datafetch.Kline, closeMs int64, fire *[]hunterV7PendingEntry) bool {
+	stopDist := math.Abs(p.Trigger - p.Invalidation)
+	if stopDist > 0 && math.Abs(bar.Close-p.Trigger) > hunterV7ChaseCollarStopFraction*stopDist {
+		delete(at.conditional.pending, key)
+		logger.Infof("  ✖ [HUNTER V7 CONDITIONAL] %s %s cancelled: chase collar — closed %s confirmation at %.8f ran %.0f%% of the stop distance past trigger %.8f (limit %.0f%%)",
+			p.Decision.Symbol, p.Side, tf, bar.Close, math.Abs(bar.Close-p.Trigger)/stopDist*100, p.Trigger, hunterV7ChaseCollarStopFraction*100)
+		at.closePendingEntryRecord(p, store.LifecycleStatusEntryCancelled, "chase collar: confirmation close too far past the trigger")
+		return true
+	}
+	delete(at.conditional.pending, key) // removed before sending: executes at most once
+	firedCopy := *p
+	firedCopy.FiredBarClose = bar.Close
+	firedCopy.FiredBarCloseTime = closeMs
+	firedCopy.FiredBarTF = tf
+	*fire = append(*fire, firedCopy)
+	return true
+}
+
+// U35 C5b' — vertical-extension size cap at conditional fire time. The
+// original hard-void design was rejected on the ICNT evidence (a single
+// winning trade proves nothing, but voiding would censor the very sample
+// needed to judge the guard, and +8%/60m is a routine squeeze ignition on
+// volatile alts — roughly 2.5-3 hourly ATRs, not a blow-off signature).
+// Instead: fill at half size via the sizing-policy tag, and log the full
+// shadow telemetry a void would have produced. Promotion to a hard void
+// requires >= 75 raw post-C5a extended fires across >= 30 UTC days with
+// mean realized net R < 0 at one-sided p < 0.05.
+const (
+	hunterV7C5BTag                  = "c5b_vertical_extension"
+	hunterV7C5BBaseThresholdPct     = 8.0
+	hunterV7C5BATRMultiple          = 3.0
+	hunterV7C5BFallbackThresholdPct = 10.0
+)
+
+// applyHunterV7VerticalExtensionCap tags the fire-time candidate when the
+// trailing-60m move in the trade direction exceeds the volatility-
+// normalized extension threshold; applyHunterV7RiskSizingPolicy turns the
+// tag into a 0.50x size multiplier. It never blocks the fire.
+func (at *AutoTrader) applyHunterV7VerticalExtensionCap(p *hunterV7PendingEntry, cand *kernel.CandidateCoin) {
+	if p == nil || cand == nil || cand.V7PriceContext == nil {
+		return
+	}
+	pc := cand.V7PriceContext
+	ret := pc.Change1h
+	if p.Side == "short" {
+		ret = -ret
+	}
+	threshold := hunterV7C5BFallbackThresholdPct
+	atrPct := 0.0
+	if pc.ATR1h > 0 && pc.Last > 0 {
+		atrPct = pc.ATR1h / pc.Last * 100
+		threshold = math.Max(hunterV7C5BBaseThresholdPct, hunterV7C5BATRMultiple*atrPct)
+	}
+	if ret < threshold {
+		return
+	}
+	if !containsStringValue(cand.V7RiskTags, hunterV7C5BTag) {
+		cand.V7RiskTags = append(cand.V7RiskTags, hunterV7C5BTag)
+	}
+	logger.Infof("  🐢 [HUNTER V7 CONDITIONAL] %s %s c5b_would_void=true ret_60m=%.2f%% atr_1h_pct=%.2f threshold=%.2f%% -> size x0.50 via tag %s (softened guard: fill at half size, do not void)",
+		p.Decision.Symbol, p.Side, ret, atrPct, threshold, hunterV7C5BTag)
 }
 
 type pullbackBarEvent struct {
@@ -801,6 +967,7 @@ func (at *AutoTrader) executeHunterV7PendingEntry(p *hunterV7PendingEntry) {
 		rec.ConditionalRerouteSource = p.ConditionalSource
 	}
 	fireCand, firePrice := at.fireTimeCandidateWithPrice(p, time.Now())
+	at.applyHunterV7VerticalExtensionCap(p, &fireCand) // U35 C5b'
 	ctx := &kernel.Context{CandidateCoins: []kernel.CandidateCoin{fireCand}}
 	exec := at.conditional.execute
 	if exec == nil {
@@ -834,6 +1001,10 @@ func (at *AutoTrader) executeHunterV7PendingEntry(p *hunterV7PendingEntry) {
 	}
 	line := fmt.Sprintf("⚡ %s %s conditional entry fired on a 1m close through %.8f", d.Symbol, d.Action, p.Trigger)
 	firedNote := fmt.Sprintf("fired on a 1m close through %.8f", p.Trigger)
+	if p.FiredBarTF == "5m" || p.FiredBarTF == "15m" {
+		line = fmt.Sprintf("⚡ %s %s conditional entry fired on a closed %s close through %.8f (bar close %.8f)", d.Symbol, d.Action, p.FiredBarTF, p.Trigger, p.FiredBarClose)
+		firedNote = fmt.Sprintf("fired on a closed %s close through %.8f (bar close %.8f)", p.FiredBarTF, p.Trigger, p.FiredBarClose)
+	}
 	if p.TriggerMode == store.V7ConditionalModePullbackRejection {
 		tf := p.FiredBarTF
 		if tf == "" {

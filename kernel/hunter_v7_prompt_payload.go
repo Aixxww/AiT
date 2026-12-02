@@ -69,6 +69,10 @@ type V7PromptPayload struct {
 	FamilyImpaired   bool     `json:"family_impaired,omitempty"`
 	FamilyN          int      `json:"family_n,omitempty"`
 	FamilyWinRatePct *float64 `json:"family_win_rate_pct,omitempty"`
+	// U35 C5b': trailing-60m move normalized by 1h ATR (change_1h in units of
+	// ATR_1h percent), so the adjudicator can tell a routine squeeze ignition
+	// from a blow-off in volatility units. Present only when ATR is known.
+	Extension60mATRRatio *float64 `json:"extension_60m_atr_ratio,omitempty"`
 	FamilyAvgFeeNetR *float64 `json:"family_avg_fee_net_r,omitempty"`
 	TP0DistancePct float64  `json:"tp0_distance_pct,omitempty"`
 	MoveStopToBreakeven bool    `json:"move_stop_to_breakeven,omitempty"`
@@ -142,6 +146,7 @@ func buildHunterV7PromptPayload(coin CandidateCoin) V7PromptPayload {
 		CellN:                 hunterV7CellN(coin),
 		CellWinRatePct:        hunterV7CellWinRatePtr(coin),
 		CellAvgFeeNetR:        hunterV7CellAvgFeeNetRPtr(coin),
+		Extension60mATRRatio:  hunterV7Extension60mATRRatio(coin.V7PriceContext),
 		FamilyImpaired:        hunterV7FamilyImpaired(coin),
 		FamilyN:               hunterV7FamilyN(coin),
 		FamilyWinRatePct:      hunterV7FamilyWinRatePtr(coin),
@@ -375,6 +380,7 @@ type hunterV7CompactPromptView struct {
 	FamilyImpaired        bool                         `json:"family_impaired,omitempty"`
 	FamilyN               int                          `json:"family_n,omitempty"`
 	FamilyWinRatePct      *float64                     `json:"family_win_rate_pct,omitempty"`
+	Extension60mATRRatio  *float64                     `json:"extension_60m_atr_ratio,omitempty"`
 	FamilyAvgFeeNetR      *float64                     `json:"family_avg_fee_net_r,omitempty"`
 	ExecutionContract     hunterV7ExecutionContract    `json:"execution_contract"`
 	EntryZone             local.V7PriceZone            `json:"entry_zone"`
@@ -421,6 +427,7 @@ func (p V7PromptPayload) compactView() hunterV7CompactPromptView {
 		CellAvgFeeNetR:        p.CellAvgFeeNetR,
 		FamilyImpaired:        p.FamilyImpaired,
 		FamilyN:               p.FamilyN,
+		Extension60mATRRatio:  p.Extension60mATRRatio,
 		FamilyWinRatePct:      p.FamilyWinRatePct,
 		FamilyAvgFeeNetR:      p.FamilyAvgFeeNetR,
 		ExecutionContract:     p.ExecutionContract,

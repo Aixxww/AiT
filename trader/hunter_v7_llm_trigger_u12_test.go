@@ -526,11 +526,19 @@ func TestU12_LLMTriggerConditional_EndToEndFireGuardRRInvalidationAndRestart(t *
 			t.Fatalf("registration failed: %+v", act)
 		}
 
-		// Completed 1m candle closes below trigger 100.0 (at 99.90, within U10 band [99.30, 102.0] and 0.5% drift).
-		tFire := t0.Add(2 * time.Minute)
+		// Completed 5m candle closes below trigger 100.0 (at 99.90, within U10 band [99.30, 102.0] and 0.5% drift).
+		tFire := t0.Add(5 * time.Minute)
 		at.conditional.bars = func(string) []datafetch.Kline {
 			return []datafetch.Kline{
 				u11Bar(t0.Add(30*time.Second), time.Minute, 100.2, 100.4, 99.8, firePx),
+				u11Bar(t0.Add(90*time.Second), time.Minute, 100.1, 100.3, 99.85, 100.0),
+				u11Bar(t0.Add(150*time.Second), time.Minute, 100.0, 100.2, 99.82, 99.95),
+				u11Bar(t0.Add(210*time.Second), time.Minute, 99.95, 100.1, 99.80, firePx),
+			}
+		}
+		at.conditional.barsByTF = func(string, string) []datafetch.Kline {
+			return []datafetch.Kline{
+				u11Bar(t0.Add(-30*time.Second), 5*time.Minute, 100.2, 100.4, 99.8, firePx),
 			}
 		}
 		at.conditional.latest = func(string) *datafetch.SymbolSnapshot {
@@ -610,10 +618,18 @@ func TestU12_LLMTriggerConditional_EndToEndFireGuardRRInvalidationAndRestart(t *
 			t.Fatalf("registration at trigger 100.0 (RR=1.23) should succeed")
 		}
 
-		tFire := t0.Add(2 * time.Minute)
+		tFire := t0.Add(5 * time.Minute)
 		at.conditional.bars = func(string) []datafetch.Kline {
 			return []datafetch.Kline{
 				u11Bar(t0.Add(30*time.Second), time.Minute, 100.1, 100.2, 99.50, firePx),
+				u11Bar(t0.Add(90*time.Second), time.Minute, 99.9, 100.1, 99.55, 99.80),
+				u11Bar(t0.Add(150*time.Second), time.Minute, 99.8, 100.0, 99.52, 99.70),
+				u11Bar(t0.Add(210*time.Second), time.Minute, 99.7, 99.9, 99.50, firePx),
+			}
+		}
+		at.conditional.barsByTF = func(string, string) []datafetch.Kline {
+			return []datafetch.Kline{
+				u11Bar(t0.Add(-30*time.Second), 5*time.Minute, 100.1, 100.2, 99.50, firePx),
 			}
 		}
 		at.conditional.latest = func(string) *datafetch.SymbolSnapshot {

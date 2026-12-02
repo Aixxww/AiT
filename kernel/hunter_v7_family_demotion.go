@@ -2,6 +2,8 @@ package kernel
 
 import (
 	"strings"
+
+	local "github.com/Aixxww/AiT/provider/local"
 )
 
 // ============================================================================
@@ -74,6 +76,22 @@ func (e *StrategyEngine) applyHunterV7FamilyDemotion(items []hunterV7PromptCandi
 }
 
 // Payload accessors (U34): a nil verdict renders as absent fields.
+// hunterV7Extension60mATRRatio expresses the trailing-60m price change in
+// units of the 1h ATR (percent of price): change_1h_pct / atr_1h_pct. It is
+// nil when the ATR or last price is unknown, so the payload omits the field
+// instead of publishing a meaningless ratio (U35 C5b').
+func hunterV7Extension60mATRRatio(pc *local.V7PriceContext) *float64 {
+	if pc == nil || pc.ATR1h <= 0 || pc.Last <= 0 {
+		return nil
+	}
+	atrPct := pc.ATR1h / pc.Last * 100
+	if atrPct <= 0 {
+		return nil
+	}
+	r := pc.Change1h / atrPct
+	return &r
+}
+
 func hunterV7FamilyImpaired(coin CandidateCoin) bool {
 	return coin.V7FamilyImpairment != nil && coin.V7FamilyImpairment.Impaired
 }
