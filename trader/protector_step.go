@@ -1,6 +1,7 @@
 package trader
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -52,6 +53,14 @@ func (at *AutoTrader) protectPosition(e *protectorEngine, o protectorObs) protec
 		logger.Infof("⚠️ Dynamic protection stop update failed (%s %s): %v", o.Symbol, o.Side, err)
 	}
 	action, dd := e.chooseWithPrices(state, pos, cur, move, o.Mark, o.Now)
+	// U37: giveback shadow evaluation (log-only, never executes). Runs
+	// after the real decision on the same snapshot; see
+	// protector_giveback_shadow.go for the isolation contract.
+	for _, ev := range e.evalGivebackShadow(state, pos, cur, o) {
+		if b, err := json.Marshal(ev); err == nil {
+			logger.Infof("🧪 [GB-SHADOW] %s", string(b))
+		}
+	}
 	out := protectorOutcome{Action: action, FastPoll: e.fastPoll(state, pos, cur, move)}
 	curR, rOK := pos.roeInR(cur)
 	peakR, _ := pos.roeInR(state.PeakPnLPct)
