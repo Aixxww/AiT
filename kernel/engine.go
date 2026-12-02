@@ -112,51 +112,52 @@ type CandidateCoin struct {
 	// block the candidate. It is never set on a live candidate.
 	v7AssumeConfirmationsPass bool
 	V7DataFreshness           local.V7DataFreshness       `json:"-"`
-	V7Readiness               *local.V7ExecutionReadiness                   `json:"-"`
-	V7ExecutionContext        *local.V7ExecutionContext                     `json:"-"`
+	V7Readiness               *local.V7ExecutionReadiness `json:"-"`
+	V7ExecutionContext        *local.V7ExecutionContext   `json:"-"`
 	// V7ConfirmTimeframes (U5/M2b) holds strictly closed-bar 5m/15m summaries
 	// used by confirmation evaluation (scoring -> live -> guard write-back).
-	V7ConfirmTimeframes       map[string]local.V7ExecutionTimeframeSummary  `json:"-"`
-	V7TP0Price                float64                     `json:"-"`
-	V7TP0RR                   float64                     `json:"-"`
-	V7TP0TimeWindow           string                      `json:"-"`
-	V7TP0Method               string                      `json:"-"`
-	V7TP1Price                float64                     `json:"-"`
-	V7TP1RR                   float64                     `json:"-"`
-	V7TP1TimeWindow           string                      `json:"-"`
-	V7TP1Method               string                      `json:"-"`
-	V7TP2Price                float64                     `json:"-"`
-	V7TP2RR                   float64                     `json:"-"`
-	V7TP2TimeWindow           string                      `json:"-"`
-	V7TP2Method               string                      `json:"-"`
-	V7TPPlan                  *local.V7TakeProfitPlan     `json:"-"`
-	V7VWAP15m                 float64                     `json:"-"`
-	V7ExecutionTier           string                        `json:"-"`
-	V7TierReason              string                        `json:"-"`
+	V7ConfirmTimeframes map[string]local.V7ExecutionTimeframeSummary `json:"-"`
+	V7TP0Price          float64                                      `json:"-"`
+	V7TP0RR             float64                                      `json:"-"`
+	V7TP0TimeWindow     string                                       `json:"-"`
+	V7TP0Method         string                                       `json:"-"`
+	V7TP1Price          float64                                      `json:"-"`
+	V7TP1RR             float64                                      `json:"-"`
+	V7TP1TimeWindow     string                                       `json:"-"`
+	V7TP1Method         string                                       `json:"-"`
+	V7TP2Price          float64                                      `json:"-"`
+	V7TP2RR             float64                                      `json:"-"`
+	V7TP2TimeWindow     string                                       `json:"-"`
+	V7TP2Method         string                                       `json:"-"`
+	V7TPPlan            *local.V7TakeProfitPlan                      `json:"-"`
+	V7VWAP15m           float64                                      `json:"-"`
+	V7ExecutionTier     string                                       `json:"-"`
+	V7TierReason        string                                       `json:"-"`
 	// V7RRVerdict carries the structured backend-RR computation terms when
-	// V7TierReason is backend_rr_infeasible, rr_below_floor, or rr_unknown.
-	// Nil otherwise. Observability only: never read by gates or prompts.
-	V7RRVerdict               *store.HunterV7RRVerdictRecord `json:"-"`
+	// V7TierReason is backend_rr_infeasible, rr_below_floor, rr_unknown,
+	// or stop_below_floor (U39). Nil otherwise. Observability only: never
+	// read by gates or prompts.
+	V7RRVerdict *store.HunterV7RRVerdictRecord `json:"-"`
 	// V7RegimeVetoVerdict carries the structured U13 counter-trend market-open
 	// veto record (stage + reason) when a candidate is open-reviewable
 	// (EXECUTABLE/REVIEWABLE), non-stamped, and marked regime_against_direction.
 	// Nil for all non-counter-trend or WATCH/REJECTED/stamped candidates.
-	V7RegimeVetoVerdict       *store.HunterV7RegimeVetoRecord `json:"-"`
+	V7RegimeVetoVerdict *store.HunterV7RegimeVetoRecord `json:"-"`
 	// V7ScanGuardBlocks carries advisory U14 scan-time-determined execution
 	// guard failures for open-reviewable candidates so the LLM payload marks
 	// them non-executable-now without altering tier, verdict, or execution guards.
-	V7ScanGuardBlocks         []HunterV7ExecutionGuardBlock `json:"-"`
-	v7ScanGuardsEvaluated     bool
+	V7ScanGuardBlocks     []HunterV7ExecutionGuardBlock `json:"-"`
+	v7ScanGuardsEvaluated bool
 	// V7LivePriceTiming carries U15 structured live-price timing geometry
 	// (ATR15m distance to zone edges, live RR, trigger drift, confirm-bar
 	// close deviation) computed at scan time and refreshed at prompt build.
-	V7LivePriceTiming         *HunterV7LivePriceTiming `json:"-"`
+	V7LivePriceTiming *HunterV7LivePriceTiming `json:"-"`
 	// V7AssembledTier / V7AssembledReason keep the assembly verdict after
 	// FinalizeHunterV7Tiers has replaced V7ExecutionTier / V7TierReason with
 	// the prompt-final verdict (#86). Empty until finalization; read only
 	// for records and the assembled vs final comparison, never by gates.
-	V7AssembledTier   string  `json:"-"`
-	V7AssembledReason string  `json:"-"`
+	V7AssembledTier   string `json:"-"`
+	V7AssembledReason string `json:"-"`
 	// V7SwingHigh / V7SwingLow (U27) are the recent swing extremes across
 	// the candidate's confirmation timeframe summaries (max RecentHigh3 /
 	// min RecentLow3), computed at prompt build when the timeframe facts
@@ -176,7 +177,7 @@ type CandidateCoin struct {
 	// verdict, stamped at prompt build from the injected provider. It
 	// drives the prompt-final tier demotion and renders into the payload.
 	V7FamilyImpairment *HunterV7FamilyImpairment `json:"-"`
-	V7Stack      string  `json:"-"` // "" native, local.V7StackT2 for Task-2 signals
+	V7Stack            string                    `json:"-"` // "" native, local.V7StackT2 for Task-2 signals
 	// V7GenericFallback (U18b) marks candidates emitted by the router's
 	// generic directional-mover fallback classifier. It drives the
 	// REVIEWABLE tier clamp and the U15 prompt-sort demotion.
@@ -200,7 +201,7 @@ type CandidateCoin struct {
 	// V7DriftReference are stamped only when the class profile differs from
 	// the strategy drift contract; V7ConditionalEntry marks a candidate that
 	// is reviewable only as a pending entry on the trigger cross.
-	V7TriggerPrice       float64  `json:"-"`
+	V7TriggerPrice float64 `json:"-"`
 	// V7ATR15mPct carries the producer's ATR14(15m) as percent of price when
 	// set (e.g. T2 signals); native signals carry it in V7ExecutionContext.
 	V7ATR15mPct float64 `json:"-"`
@@ -213,9 +214,9 @@ type CandidateCoin struct {
 	V7ConditionalEntry      bool     `json:"-"`
 	V7ConditionalSource     string   `json:"-"`
 	V7ExpectedR             *float64 `json:"-"`
-	V7ExpectedRLower     *float64 `json:"-"`
-	V7CalibrationVersion string   `json:"-"`
-	V7QuoteVolume24h     float64  `json:"-"` // 24h quote volume for adaptive OI threshold
+	V7ExpectedRLower        *float64 `json:"-"`
+	V7CalibrationVersion    string   `json:"-"`
+	V7QuoteVolume24h        float64  `json:"-"` // 24h quote volume for adaptive OI threshold
 
 	// IndicatorHub unified engine signal (set when using SnapshotEngine)
 	TradeSignal interface{} `json:"-"` // *engine.TradeSignal when using SnapshotEngine
@@ -542,21 +543,21 @@ type OIDeltaData struct {
 
 // StrategyEngine strategy execution engine
 type StrategyEngine struct {
-	config           *store.StrategyConfig
-	aitosClient      aitos.DataProvider
-	squareClient     *square.Client              // nil when square_heat not configured
-	marketEnv        *market.MarketEnvironment   // cached market regime classification (ADX-based)
-	snapshotEngine   *SnapshotEngine             // nil = use legacy coin sources
-	v7SignalRecorder     local.V7SignalRecorder      // optional callback for funnel attribution
-	v7RRVerdictRecorder  HunterV7RRVerdictRecorder   // optional callback for infeasible-RR verdict diagnostics
-	v7CellStatsProvider  HunterV7CellStatsProvider   // optional U28 cell base-rate provider for the LLM payload
+	config                     *store.StrategyConfig
+	aitosClient                aitos.DataProvider
+	squareClient               *square.Client                   // nil when square_heat not configured
+	marketEnv                  *market.MarketEnvironment        // cached market regime classification (ADX-based)
+	snapshotEngine             *SnapshotEngine                  // nil = use legacy coin sources
+	v7SignalRecorder           local.V7SignalRecorder           // optional callback for funnel attribution
+	v7RRVerdictRecorder        HunterV7RRVerdictRecorder        // optional callback for infeasible-RR verdict diagnostics
+	v7CellStatsProvider        HunterV7CellStatsProvider        // optional U28 cell base-rate provider for the LLM payload
 	v7FamilyImpairmentProvider HunterV7FamilyImpairmentProvider // optional U34 family impairment provider (tier demotion)
-	v7RegimeVetoRecorder HunterV7RegimeVetoRecorder  // optional callback for U13 counter-trend market-open veto diagnostics
-	v7ExpectedR      hunterV7ERState             // U7 shadow E[R] calibration (nil = none)
-	v7CycleCounter   int                         // incremented each scoring call for recorder
-	v7CycleNumberProvider func() int              // U30: authoritative decision-cycle source (trader-owned, DB-seeded); wins over v7CycleCounter for record stamps
-	v7WatchState     *local.V7SignalStateManager // cross-cycle watch upgrade tracker
-	v7T2Store        *local.V7T2EventStore       // cross-cycle Task-2 trigger memory (isolated)
+	v7RegimeVetoRecorder       HunterV7RegimeVetoRecorder       // optional callback for U13 counter-trend market-open veto diagnostics
+	v7ExpectedR                hunterV7ERState                  // U7 shadow E[R] calibration (nil = none)
+	v7CycleCounter             int                              // incremented each scoring call for recorder
+	v7CycleNumberProvider      func() int                       // U30: authoritative decision-cycle source (trader-owned, DB-seeded); wins over v7CycleCounter for record stamps
+	v7WatchState               *local.V7SignalStateManager      // cross-cycle watch upgrade tracker
+	v7T2Store                  *local.V7T2EventStore            // cross-cycle Task-2 trigger memory (isolated)
 }
 
 // NewStrategyEngine creates strategy execution engine.
@@ -1041,11 +1042,13 @@ func HunterV7EffectiveExecutionGeometry(maxTPMovePct, minSLMovePct, maxDriftPct,
 	if geometry.MinRR <= 0 {
 		geometry.MinRR = store.DefaultMinRiskRewardRatio // #77: unset only
 	}
-	minFeasibleTPPct := (geometry.MinSLMovePct + geometry.MaxDriftPct) * geometry.MinRR
-	minFeasibleTPPct += 0.25
-	if geometry.MaxTPMovePct < minFeasibleTPPct {
-		geometry.MaxTPMovePct = minFeasibleTPPct
-	}
+	// U39: the former "feasibility raise" (lifting MaxTPMovePct to
+	// (MinSL+MaxDrift)*MinRR + 0.25 whenever the configured cap made the
+	// RR floor unreachable) is removed. Raising the cap so the floor
+	// passes is the assembly-side twin of the executor's TP
+	// extrapolation: it manufactures paper RR. The cap now stays exactly
+	// as configured; a candidate whose capped reward cannot meet the
+	// floor is rejected/demoted honestly instead.
 	return geometry
 }
 
@@ -1097,11 +1100,17 @@ func classifyHunterV7CandidateTierWithGeometry(coin CandidateCoin, geometry Hunt
 				rrCoin.V7RRReferencePrice = trig
 			}
 		}
-		rr, floor, ok := hunterV7BackendCappedRR(rrCoin, geometry)
-		if !ok {
+		res := hunterV7BackendCappedRREval(rrCoin, geometry, false)
+		if !res.ok {
 			return "WATCH", hunterV7RRUnknownReason
 		}
-		if rr < floor {
+		// U39: a raw stop below the executor's minimum can no longer be
+		// repaired wider at execution, so the candidate is infeasible as
+		// drawn — demote on that fact before its (inflated) RR is read.
+		if res.minStopFloorApplied {
+			return "WATCH", hunterV7StopBelowFloorReason
+		}
+		if res.rr < res.minRR {
 			return "WATCH", hunterV7RRBelowFloorReason
 		}
 	}
@@ -2659,8 +2668,7 @@ func hunterV7StopDistancePct(coin CandidateCoin) float64 {
 }
 
 const (
-	hunterV7BackendMinStopPct       = 2.0
-	hunterV7BackendStopRepairBuffer = 0.10
+	hunterV7BackendMinStopPct = 2.0
 )
 
 // hunterV7RRBelowFloorReason is the WATCH tier reason of a candidate that a
@@ -2673,6 +2681,13 @@ const hunterV7RRBelowFloorReason = "rr_below_floor"
 // #113 owner decision: fail closed). Kept distinct from rr_below_floor.
 const hunterV7RRUnknownReason = "rr_unknown"
 
+// hunterV7StopBelowFloorReason is the WATCH tier reason of a promoted
+// candidate whose raw stop distance is below the executor's minimum
+// (U39: the executor no longer widens such stops at execution, so the
+// geometry is infeasible as drawn). Kept distinct from rr_below_floor
+// because a sub-floor stop inflates, not deflates, the raw RR.
+const hunterV7StopBelowFloorReason = "stop_below_floor"
+
 func hunterV7BackendCappedRRWaitReason(coin CandidateCoin, geometry HunterV7ExecutionGeometry) string {
 	if rr, floor, ok := hunterV7BackendCappedRR(coin, geometry); ok && rr < floor {
 		return "backend_rr_infeasible"
@@ -2683,9 +2698,10 @@ func hunterV7BackendCappedRRWaitReason(coin CandidateCoin, geometry HunterV7Exec
 // hunterV7BackendCappedRR is the candidate's RR as the backend would execute
 // it, and the floor it must reach. The geometry is the prompt-assembly
 // reference: entry at hunterV7ReferencePrice (V7RRReferencePrice, else the
-// live price, else the entry-zone edge), the stop at the invalidation
-// widened to the minimum stop distance plus the repair buffer, and the best
-// target capped at the TP distance cap. The floor and caps are the
+// live price, else the entry-zone edge), the stop at the candidate's raw
+// invalidation (U39: no widening fiction — a sub-floor stop demotes at
+// admission via stop_below_floor and is rejected by the executor), and
+// the best target capped at the TP distance cap. The floor and caps are the
 // candidate's own values (hunterV7CandidateRisk: the strategy's configured
 // RR floor, or the T2 / class-profile / per-setup value derived from the
 // strategy), i.e. the values the validator receives through the candidate

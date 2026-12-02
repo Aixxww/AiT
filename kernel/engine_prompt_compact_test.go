@@ -229,9 +229,11 @@ func TestBuildSystemPromptShowsEffectiveHunterV7RiskGeometry(t *testing.T) {
 	for _, want := range []string{
 		"Max Entry Price Drift: ≤0.50%",
 		"Min Stop-Loss Distance: ≥2.00%",
-		"Max Take-Profit Distance: ≤4.00%",
+		// U39: the configured 3.0% cap is shown as-is; the former
+		// feasibility raise would have displayed 4.00%.
+		"Max Take-Profit Distance: ≤3.00%",
 		"Feasible open geometry: reward distance must be ≥3.00%",
-		"cap take_profit first (long=min(TP, price*(1+4.00%)), short=max(TP, price*(1-4.00%)))",
+		"cap take_profit first (long=min(TP, price*(1+3.00%)), short=max(TP, price*(1-3.00%)))",
 		"aim for a distance >= 2.50% (the 2.00% minimum plus 0.50% entry drift)",
 		"cap take_profit first (long=min(TP, price*(1+",
 		"recompute effective_rr from the capped TP and stop_loss, fee-net: effective_rr = (reward% - 0.15) / (risk% + 0.15), where reward% and risk% are percentages of the entry price and 0.15 is the round-trip cost as a percentage of entry; below 1.50 means wait + rr_insufficient",
@@ -1106,10 +1108,14 @@ func TestHunterV7PromptSemanticDowngradesWhaleFlowWithoutExecutionData(t *testin
 	}
 }
 
-func TestHunterV7ExecutionGeometryRaisesTPCapForHigherConfiguredRR(t *testing.T) {
+// U39: a higher configured RR floor no longer raises the TP cap
+// ((2.0+0.5)*2.0+0.25 = 5.25 under the removed feasibility raise);
+// the cap stays exactly as configured and infeasible candidates fail
+// their gates honestly.
+func TestHunterV7ExecutionGeometryKeepsConfiguredTPCap(t *testing.T) {
 	geometry := HunterV7EffectiveExecutionGeometry(3.0, 2.0, 0.5, 2.0, true)
-	if geometry.MaxTPMovePct != 5.25 {
-		t.Fatalf("effective max TP pct = %.2f, want 5.25", geometry.MaxTPMovePct)
+	if geometry.MaxTPMovePct != 3.0 {
+		t.Fatalf("effective max TP pct = %.2f, want the configured 3.0 (U39: no feasibility raise)", geometry.MaxTPMovePct)
 	}
 }
 
@@ -2021,7 +2027,11 @@ func hunterV7BreakoutTierCases() []v7TierCase {
 				withRiskLevel("LOW"),
 				withReasons("extreme_compression", "approaching_breakout", "oi_increasing", "flow_taker_buy_strong", "clear_air_above"),
 				withZone(0.40029, 0.40223),
-				withInvalidation(0.39495),
+				// U39: invalidation moved from the historical 0.39495
+				// (a 1.34% stop, feasible only while the executor
+				// widened sub-floor stops) to 0.3919, a 2.1% stop the
+				// unmodified geometry can actually execute.
+				withInvalidation(0.3919),
 				withTargets(local.V7Target{Price: 0.44525}),
 				withPriceCtx(&local.V7PriceContext{Last: 0.40030}),
 				withDerivatives(0.25, 1.7, 0.590),
@@ -2717,7 +2727,10 @@ func hunterV7AltLadderTierCases() []v7TierCase {
 				withRiskLevel("LOW"),
 				withReasons("alt_ladder_breakdown_short", "alt_ladder_downshift_mid", "alt_ladder_taker_sell", "alt_ladder_new_shorts"),
 				withZone(100, 101),
-				withInvalidation(102.1),
+				// U39: invalidation moved from 102.1 (a 1.79% stop at
+				// the 100.3 reference, feasible only under the removed
+				// stop-widening simulation) to 102.4, a 2.09% stop.
+				withInvalidation(102.4),
 				withPriceCtx(&local.V7PriceContext{Last: 100.3}),
 				withDerivatives(0.8, 0.3, 0.38),
 			),
@@ -2757,7 +2770,11 @@ func hunterV7AltLadderTierCases() []v7TierCase {
 					}},
 				}),
 				withZone(0.01045, 0.01067),
-				withInvalidation(0.010768),
+				// U39: invalidation moved from 0.010768 (a 2.36% stop
+				// whose fee-net RR only cleared the floor under the
+				// removed 3.25% TP-cap raise) to 0.010741, a 2.10%
+				// stop — still the widest stop in this table.
+				withInvalidation(0.010741),
 				withPriceCtx(&local.V7PriceContext{Last: 0.01052}),
 				withDerivatives(0.98, 0.3, 0.18),
 			),
@@ -2830,7 +2847,10 @@ func hunterV7AltLadderTierCases() []v7TierCase {
 					}},
 				}),
 				withZone(100, 101),
-				withInvalidation(102.1),
+				// U39: invalidation moved from 102.1 (a 1.69% stop at
+				// the 100.4 reference, feasible only under the removed
+				// stop-widening simulation) to 102.5, a 2.09% stop.
+				withInvalidation(102.5),
 				withPriceCtx(&local.V7PriceContext{Last: 100.4}),
 				withDerivatives(0.9, 0.2, 0.37),
 			),
