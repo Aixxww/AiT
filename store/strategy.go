@@ -454,6 +454,12 @@ type HunterConfig struct {
 	// decision: backend trigger check on completed 1m candles, default off).
 	// nil = off; read through EffectiveV7ConditionalEntry.
 	V7ConditionalEntry *V7ConditionalEntryConfig `json:"v7_conditional_entry,omitempty"`
+	// V7FamilyDemotion is the U34 setup-family impairment mechanism
+	// (EXECUTABLE -> REVIEWABLE demotion + the sizing/guard consequences
+	// that follow the final tier). nil = enabled; read through
+	// EffectiveV7FamilyDemotion. Set {"enabled": false} to disable
+	// without a deploy.
+	V7FamilyDemotion *V7FamilyDemotionConfig `json:"v7_family_demotion,omitempty"`
 	// V7DataTiming is the U10 data timing block (closed-bar features, cycle
 	// alignment, snapshot freshness gate). nil = all off; read through
 	// EffectiveV7DataTiming.

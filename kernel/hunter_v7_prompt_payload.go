@@ -62,6 +62,14 @@ type V7PromptPayload struct {
 	CellN          int      `json:"cell_n,omitempty"`
 	CellWinRatePct *float64 `json:"cell_win_rate_pct,omitempty"`
 	CellAvgFeeNetR *float64 `json:"cell_avg_fee_net_r,omitempty"`
+	// Family fields (U34): the setup-family (setup x direction) track
+	// record and its impairment verdict. family_impaired=true means the
+	// family met the impairment criterion and this candidate was demoted
+	// to REVIEWABLE (tier reason family_impaired_demotion).
+	FamilyImpaired   bool     `json:"family_impaired,omitempty"`
+	FamilyN          int      `json:"family_n,omitempty"`
+	FamilyWinRatePct *float64 `json:"family_win_rate_pct,omitempty"`
+	FamilyAvgFeeNetR *float64 `json:"family_avg_fee_net_r,omitempty"`
 	TP0DistancePct float64  `json:"tp0_distance_pct,omitempty"`
 	MoveStopToBreakeven bool    `json:"move_stop_to_breakeven,omitempty"`
 	PositionSizeHint    string  `json:"position_size_hint,omitempty"`
@@ -134,6 +142,10 @@ func buildHunterV7PromptPayload(coin CandidateCoin) V7PromptPayload {
 		CellN:                 hunterV7CellN(coin),
 		CellWinRatePct:        hunterV7CellWinRatePtr(coin),
 		CellAvgFeeNetR:        hunterV7CellAvgFeeNetRPtr(coin),
+		FamilyImpaired:        hunterV7FamilyImpaired(coin),
+		FamilyN:               hunterV7FamilyN(coin),
+		FamilyWinRatePct:      hunterV7FamilyWinRatePtr(coin),
+		FamilyAvgFeeNetR:      hunterV7FamilyAvgFeeNetRPtr(coin),
 		ExecutionGeometry:     buildHunterV7ExecutionGeometry(coin),
 		LivePriceTiming:       hunterV7ResolveLivePriceTiming(coin),
 		TP0DistancePct:        hunterV7EffectiveTP0DistancePct(coin),
@@ -360,6 +372,10 @@ type hunterV7CompactPromptView struct {
 	CellN                 int                          `json:"cell_n,omitempty"`
 	CellWinRatePct        *float64                     `json:"cell_win_rate_pct,omitempty"`
 	CellAvgFeeNetR        *float64                     `json:"cell_avg_fee_net_r,omitempty"`
+	FamilyImpaired        bool                         `json:"family_impaired,omitempty"`
+	FamilyN               int                          `json:"family_n,omitempty"`
+	FamilyWinRatePct      *float64                     `json:"family_win_rate_pct,omitempty"`
+	FamilyAvgFeeNetR      *float64                     `json:"family_avg_fee_net_r,omitempty"`
 	ExecutionContract     hunterV7ExecutionContract    `json:"execution_contract"`
 	EntryZone             local.V7PriceZone            `json:"entry_zone"`
 	Invalidation          local.V7InvalidationRule     `json:"invalidation"`
@@ -403,6 +419,10 @@ func (p V7PromptPayload) compactView() hunterV7CompactPromptView {
 		CellN:                 p.CellN,
 		CellWinRatePct:        p.CellWinRatePct,
 		CellAvgFeeNetR:        p.CellAvgFeeNetR,
+		FamilyImpaired:        p.FamilyImpaired,
+		FamilyN:               p.FamilyN,
+		FamilyWinRatePct:      p.FamilyWinRatePct,
+		FamilyAvgFeeNetR:      p.FamilyAvgFeeNetR,
 		ExecutionContract:     p.ExecutionContract,
 		EntryZone:             p.EntryZone,
 		Invalidation:          p.Invalidation,
