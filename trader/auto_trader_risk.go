@@ -422,6 +422,17 @@ func (at *AutoTrader) markProtectionAction(posKey string, action protectionActio
 		return
 	}
 	if closedAll {
+		// U33: a closing action must still record its done-flag (and peak)
+		// on the lifecycle row before the in-memory state is dropped.
+		// Without this, a giveback_close whose remainder is emergency-closed
+		// after a failed stop rebuild (BILL 2026-12-02: rebuild stop -2021
+		// "would immediately trigger") loses the trigger from the audit
+		// trail: giveback_done stays false although the rule fired.
+		state.LastActionAt = time.Now()
+		markProtectionDone(state, action)
+		if sym, side, ok := splitPosKey(posKey); ok {
+			at.persistProtectionState(sym, side, state) // #93 / AUD-D4
+		}
 		delete(at.protectionState, posKey)
 		return
 	}
