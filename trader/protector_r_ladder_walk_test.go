@@ -1,8 +1,11 @@
 package trader
 
 import (
+	"bytes"
 	"compress/gzip"
+	"encoding/base64"
 	"encoding/json"
+	"io"
 	"math"
 	"os"
 	"testing"
@@ -37,12 +40,18 @@ type u43Row struct {
 }
 
 func TestU43RLadderWalkParity(t *testing.T) {
-	f, err := os.Open("testdata/u43_walk_fixture.json.gz")
+	// The fixture ships base64-wrapped (the repo push path is
+	// text-only); unwrap to the original gzip bytes first.
+	raw, err := os.ReadFile("testdata/u43_walk_fixture.json.gz.b64")
 	if err != nil {
-		t.Fatalf("open fixture: %v", err)
+		t.Fatalf("read fixture: %v", err)
 	}
-	defer f.Close()
-	gz, err := gzip.NewReader(f)
+	dec := base64.NewDecoder(base64.StdEncoding, bytes.NewReader(raw))
+	gzBytes, err := io.ReadAll(dec)
+	if err != nil {
+		t.Fatalf("decode fixture b64: %v", err)
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(gzBytes))
 	if err != nil {
 		t.Fatalf("gzip fixture: %v", err)
 	}
