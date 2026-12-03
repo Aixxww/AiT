@@ -33,6 +33,13 @@ const (
 	// decision was taken on a stale snapshot.
 	V7BlockedReasonLLMClosePriceDeviation = "llm_close_price_deviation"
 
+	// V7BlockedReasonGeometryContract is the U50 veto reason: under
+	// geometry_contract_mode=enforce the contract compiler could
+	// not bind a tradable geometry for the open (unbindable
+	// disposition, phi above the frozen cap, or bound room below
+	// the frozen 1.15R floor).
+	V7BlockedReasonGeometryContract = "geometry_contract_reject"
+
 	// Stage values for HunterV7RegimeVetoRecord.Stage (same pattern as U1 RR
 	// verdict records, extended to execution-side vetoes).
 	V7RegimeVetoStageAssembly       = "assembly"

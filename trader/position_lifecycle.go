@@ -326,6 +326,15 @@ func (at *AutoTrader) recheckOpenDriftBeforeOrder(decision *kernel.Decision, sid
 // mode, the C7 re-check, the intent row, the order, the fill read-back, the
 // fill-anchored stop and TP, and the lifecycle update.
 func (at *AutoTrader) placeOpenOrderWithLifecycle(decision *kernel.Decision, side string, quantity, executionPrice, requestedPositionSize float64, tpWasCapped, positionWasReduced bool, actionRecord *store.DecisionAction) error {
+	// U52: LIVE_SHADOW dispatch seam. Every gate above this tail
+	// (scope flow-through, U42, breaker, U48 caps, U50 contract,
+	// sizing) has already run; the fill is recorded in the
+	// shadow ledger instead of reaching the exchange. This is
+	// the ONLY place a shadow fill is created, so no other path
+	// can leak a live order under LIVE_SHADOW through this tail.
+	if at.runtimeScopeEnabled() && at.currentRuntimeScope().Mode == RuntimeScopeLiveShadow {
+		return at.recordShadowFill(decision, side, executionPrice)
+	}
 	upper := strings.ToUpper(side)
 
 	// Set margin mode (the last pre-order REST call in this path).

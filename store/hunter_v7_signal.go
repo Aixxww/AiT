@@ -16,15 +16,18 @@ type HunterV7SignalStore struct {
 
 // HunterV7SignalRecord is the GORM model for hunter_v7_signal_records.
 type HunterV7SignalRecord struct {
-	ID                int64      `gorm:"primaryKey;autoIncrement" json:"id"`
-	CycleNumber       int        `gorm:"column:cycle_number;not null;index:idx_v7sig_cycle" json:"cycle_number"`
-	Timestamp         time.Time  `gorm:"not null;index:idx_v7sig_ts,sort:desc" json:"timestamp"`
-	Symbol            string     `gorm:"column:symbol;not null;index:idx_v7sig_symbol" json:"symbol"`
-	Direction         string     `gorm:"column:direction;not null" json:"direction"`
-	SetupType         string     `gorm:"column:setup_type;not null;index:idx_v7sig_setup" json:"setup_type"`
-	Status            string     `gorm:"column:status;not null" json:"status"`
-	ExecutionQuality  string     `gorm:"column:execution_quality" json:"execution_quality"`
-	ExecutionTier     string     `gorm:"column:execution_tier" json:"execution_tier"`
+	ID               int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	CycleNumber      int       `gorm:"column:cycle_number;not null;index:idx_v7sig_cycle" json:"cycle_number"`
+	Timestamp        time.Time `gorm:"not null;index:idx_v7sig_ts,sort:desc" json:"timestamp"`
+	Symbol           string    `gorm:"column:symbol;not null;index:idx_v7sig_symbol" json:"symbol"`
+	Direction        string    `gorm:"column:direction;not null" json:"direction"`
+	SetupType        string    `gorm:"column:setup_type;not null;index:idx_v7sig_setup" json:"setup_type"`
+	Status           string    `gorm:"column:status;not null" json:"status"`
+	ExecutionQuality string    `gorm:"column:execution_quality" json:"execution_quality"`
+	ExecutionTier    string    `gorm:"column:execution_tier" json:"execution_tier"`
+	// EntryMode (U45) is the signal's V7EntryMode at persistence
+	// time; the breaker v2 cells key on it. Pre-U45 rows carry "".
+	EntryMode         string     `gorm:"column:entry_mode" json:"entry_mode"`
 	TierReason        string     `gorm:"column:tier_reason" json:"tier_reason"`
 	AIPriority        float64    `gorm:"column:ai_priority" json:"ai_priority"`
 	SetupScore        float64    `gorm:"column:setup_score" json:"setup_score"`
@@ -103,6 +106,18 @@ type HunterV7SignalRecord struct {
 	StrictFeeNetR       *float64 `gorm:"column:strict_fee_net_r" json:"strict_fee_net_r,omitempty"`
 	StrictFeeNetOutcome string   `gorm:"column:strict_fee_net_outcome" json:"strict_fee_net_outcome,omitempty"`
 	TaintedForLearning  bool     `gorm:"column:tainted_for_learning" json:"tainted_for_learning,omitempty"`
+	// U50 PlanningSnapshot: the geometry contract's bound geometry,
+	// frozen once at compile time (execution seam) and never
+	// mutated afterwards. Empty disposition = never compiled.
+	ContractDisposition string   `gorm:"column:contract_disposition" json:"contract_disposition,omitempty"`
+	ContractEntry       float64  `gorm:"column:contract_entry" json:"contract_entry,omitempty"`
+	ContractStop        float64  `gorm:"column:contract_stop" json:"contract_stop,omitempty"`
+	ContractTP0         float64  `gorm:"column:contract_tp0" json:"contract_tp0,omitempty"`
+	ContractTP1         float64  `gorm:"column:contract_tp1" json:"contract_tp1,omitempty"`
+	ContractTP2         float64  `gorm:"column:contract_tp2" json:"contract_tp2,omitempty"`
+	ContractRoom        *float64 `gorm:"column:contract_room" json:"contract_room,omitempty"`
+	ContractPhi         *float64 `gorm:"column:contract_phi" json:"contract_phi,omitempty"`
+	ContractSHat        *float64 `gorm:"column:contract_shat" json:"contract_shat,omitempty"`
 	OutcomeSource       string   `gorm:"column:outcome_source;index:idx_v7sig_outcome_source" json:"outcome_source"`
 	// U7 shadow E[R] (plan §2.4): logged, never gating. NULL when no
 	// calibration was available for the record.
@@ -263,6 +278,84 @@ func (s *HunterV7SignalStore) UpdateTrackOutcome(recordID int64, update HunterV7
 		values["tainted_for_learning"] = true
 	}
 	return s.db.Model(&HunterV7SignalRecord{}).Where("id = ?", recordID).Updates(values).Error
+}
+
+// PromptFinalTierStamp is one candidate's prompt-final tier for
+// the live persistence path (U51): the tier the LLM actually saw,
+// as opposed to the assembly tier stored at record creation.
+type PromptFinalTierStamp struct {
+	Symbol    string
+	SetupType string
+	Tier      string
+	Reason    string
+}
+
+// ApplyPromptFinalTiers stamps prompt-final tiers onto a cycle's
+// already-persisted signal records, matched by (cycle, symbol,
+// setup). Returns the number of rows updated.
+func (s *HunterV7SignalStore) ApplyPromptFinalTiers(cycleNumber int, finals []PromptFinalTierStamp) (int, error) {
+	updated := 0
+	for _, f := range finals {
+		res := s.db.Model(&HunterV7SignalRecord{}).
+			Where("cycle_number = ? AND symbol = ? AND setup_type = ?", cycleNumber, f.Symbol, f.SetupType).
+			Updates(map[string]interface{}{
+				"prompt_final_tier":        f.Tier,
+				"prompt_final_tier_reason": f.Reason,
+			})
+		if res.Error != nil {
+			return updated, res.Error
+		}
+		updated += int(res.RowsAffected)
+	}
+	return updated, nil
+}
+
+// GeometryContractSnapshot is the U50 PlanningSnapshot: the
+// geometry the contract compiler bound at the execution seam.
+type GeometryContractSnapshot struct {
+	Disposition string
+	Entry       float64
+	Stop        float64
+	TP0         float64
+	TP1         float64
+	TP2         float64
+	Room        *float64
+	Phi         *float64
+	SHat        *float64
+}
+
+// FreezeGeometryContract writes the PlanningSnapshot onto the
+// newest not-yet-frozen signal record for (symbol, setupType) at
+// or before notAfter. The freeze is write-once: the WHERE clause
+// only matches rows whose contract_disposition is still empty,
+// so a second compile for the same signal can never rewrite
+// history. Returns false when no row matched (nothing to freeze —
+// bookkeeping only, never an execution input).
+func (s *HunterV7SignalStore) FreezeGeometryContract(symbol, setupType string, notAfter time.Time, snap GeometryContractSnapshot) (bool, error) {
+	var rec HunterV7SignalRecord
+	err := s.db.Model(&HunterV7SignalRecord{}).
+		Where("symbol = ? AND setup_type = ? AND timestamp <= ? AND (contract_disposition IS NULL OR contract_disposition = '')", symbol, setupType, notAfter).
+		Order("timestamp DESC, id DESC").First(&rec).Error
+	if err != nil {
+		return false, nil // no matching record: nothing to freeze
+	}
+	res := s.db.Model(&HunterV7SignalRecord{}).
+		Where("id = ? AND (contract_disposition IS NULL OR contract_disposition = '')", rec.ID).
+		Updates(map[string]interface{}{
+			"contract_disposition": snap.Disposition,
+			"contract_entry":       snap.Entry,
+			"contract_stop":        snap.Stop,
+			"contract_tp0":         snap.TP0,
+			"contract_tp1":         snap.TP1,
+			"contract_tp2":         snap.TP2,
+			"contract_room":        snap.Room,
+			"contract_phi":         snap.Phi,
+			"contract_shat":        snap.SHat,
+		})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
 }
 
 // OutcomeWindowStats returns terminal tracking stats for records whose exit
