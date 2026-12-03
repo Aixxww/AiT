@@ -48,6 +48,14 @@ type PriceSnapshot struct {
 	StopUsed float64   `json:"stop_used,omitempty"`
 }
 
+// Candle provenance for TrackedCandle.Source (U44). The strict
+// scoreboard walk consumes backfill bars only; snapshot bars are the
+// hunter snapshot engine's view and can miss intrabar stop touches.
+const (
+	TrackedCandleSourceSnapshot = "snapshot"
+	TrackedCandleSourceBackfill = "backfill"
+)
+
 // TrackedCandle captures one candle used for high/low TP/SL adjudication.
 type TrackedCandle struct {
 	T      time.Time `json:"t"`
@@ -56,6 +64,9 @@ type TrackedCandle struct {
 	Low    float64   `json:"low"`
 	Close  float64   `json:"close"`
 	Volume float64   `json:"volume"`
+	// Source is the U44 provenance stamp ("" = unstamped legacy/test
+	// bar; the strict walk ignores anything but "backfill").
+	Source string `json:"source,omitempty"`
 }
 
 // TrackedOutcome is emitted whenever a signal receives a fresh tracking update.
@@ -83,6 +94,12 @@ type TrackedOutcome struct {
 	FeeNetR         *float64 `json:"fee_net_r,omitempty"`
 	FeeNetEntry     float64  `json:"fee_net_entry,omitempty"`
 	DriftAtEntryPct *float64 `json:"drift_at_entry_pct,omitempty"`
+	// U44 strict scoreboard walk; StrictFeeNetOutcome "" while pending.
+	StrictFeeNetOutcome string   `json:"strict_fee_net_outcome,omitempty"`
+	StrictFeeNetR       *float64 `json:"strict_fee_net_r,omitempty"`
+	// U44: the decision cycle's market data for this symbol fell back
+	// to CoinAnk; learning consumers must exclude the row.
+	TaintedForLearning bool `json:"tainted_for_learning,omitempty"`
 }
 
 // TrackedSignalMeta carries the U5 tags the tracker needs at registration.
@@ -141,6 +158,21 @@ type TrackedSignal struct {
 	FeeNetOutcome   string   `json:"fee_net_outcome,omitempty"`
 	FeeNetR         *float64 `json:"fee_net_r,omitempty"`
 	DriftAtEntryPct *float64 `json:"drift_at_entry_pct,omitempty"`
+
+	// U44 strict scoreboard: a second OD-2 walk fed ONLY by native
+	// backfill 1m bars (see stepStrictFeeNet). The legacy walk above
+	// stays for continuity; learning reads the strict columns.
+	StrictAnchored     bool      `json:"strict_anchored,omitempty"`
+	StrictEntry        float64   `json:"strict_entry,omitempty"`
+	StrictOutcome      string    `json:"strict_outcome,omitempty"`
+	StrictR            *float64  `json:"strict_r,omitempty"`
+	StrictLastCandleAt time.Time `json:"strict_last_candle_at,omitempty"`
+	StrictLastFetchAt  time.Time `json:"strict_last_fetch_at,omitempty"`
+	// TaintedForLearning is set by MarkTainted when the decision
+	// cycle's data for this symbol came from the CoinAnk fallback
+	// (U42 stamps). Sticky: once set it is never cleared.
+	TaintedForLearning bool `json:"tainted_for_learning,omitempty"`
+	taintDirty         bool // taint flipped since the last emitted outcome
 }
 
 // isAuditSource reports whether a tracked signal belongs to the
@@ -224,9 +256,14 @@ type SignalOutcomeTracker struct {
 	candleFunc    func(symbol string) *TrackedCandle
 	candlesFunc   func(symbol string, since time.Time) []TrackedCandle
 	backfillFunc  func(symbol string, from, to time.Time) []TrackedCandle
-	outcomeFunc   func(TrackedOutcome)
-	dynamicStop   *DynamicStopManager
-	completed     []*TrackedSignal // archived after terminal state
+	// U44: the strict walk's own native-bar source, deliberately a
+	// separate slot from backfillFunc — the legacy gap-fill contract
+	// (fire only when history misses the window) is unchanged, and
+	// the strict walk's throttled fetches never inflate its counts.
+	strictBackfillFunc func(symbol string, from, to time.Time) []TrackedCandle
+	outcomeFunc        func(TrackedOutcome)
+	dynamicStop        *DynamicStopManager
+	completed          []*TrackedSignal // archived after terminal state
 }
 
 // NewSignalOutcomeTracker creates a new tracker.  Pass nil db for in-memory only.
@@ -302,6 +339,15 @@ func (t *SignalOutcomeTracker) SetCandleBackfillSource(fn func(symbol string, fr
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.backfillFunc = fn
+}
+
+// SetStrictBackfillSource registers the native 1m bar source for the
+// U44 strict scoreboard walk. Separate from the legacy backfill
+// source on purpose (see the field comment).
+func (t *SignalOutcomeTracker) SetStrictBackfillSource(fn func(symbol string, from, to time.Time) []TrackedCandle) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.strictBackfillFunc = fn
 }
 
 // SetOutcomeCallback registers a callback for active and terminal tracking updates.
@@ -585,6 +631,70 @@ func (t *SignalOutcomeTracker) tick() {
 		}
 	}
 
+	// U44 strict scoreboard pass: advance every unresolved strict
+	// walk from native bars (throttled, own source slot), and flush
+	// taint flips. Runs after the legacy loops so a fresh
+	// buildOutcome replaces any outcome already queued for the
+	// same signal.
+	{
+		queued := make(map[int64]int, len(outcomes))
+		for i, o := range outcomes {
+			queued[o.RecordID] = i
+		}
+		emit := func(id int64, sig *TrackedSignal) {
+			outcome := t.buildOutcome(sig, t.finalPnLPct(sig, sig.ExitPrice))
+			if idx, ok := queued[id]; ok {
+				outcomes[idx] = outcome
+			} else {
+				queued[id] = len(outcomes)
+				outcomes = append(outcomes, outcome)
+			}
+			sig.LastOutcomeAt = now
+		}
+		union := make(map[int64]*TrackedSignal, len(t.activeSignals)+len(t.feeNetPending))
+		for id, sig := range t.activeSignals {
+			union[id] = sig
+		}
+		for id, sig := range t.feeNetPending {
+			union[id] = sig
+		}
+		for id, sig := range union {
+			changed := false
+			if t.strictBackfillFunc != nil && sig.StrictOutcome == "" && (sig.StrictLastFetchAt.IsZero() || now.Sub(sig.StrictLastFetchAt) >= strictFetchInterval) {
+				sig.StrictLastFetchAt = now
+				from := sig.SignalTime
+				if !sig.StrictLastCandleAt.IsZero() {
+					from = sig.StrictLastCandleAt
+				}
+				for _, candle := range t.strictBackfillFunc(sig.Symbol, from, now) {
+					if candle.Close <= 0 {
+						continue
+					}
+					if !sig.StrictLastCandleAt.IsZero() && !candle.T.After(sig.StrictLastCandleAt) {
+						continue
+					}
+					sig.StrictLastCandleAt = candle.T
+					if t.stepStrictFeeNet(sig, candle) {
+						changed = true
+					}
+					if sig.StrictOutcome != "" {
+						break
+					}
+				}
+				if t.finishStrictFeeNetAtHorizon(sig, now) {
+					changed = true
+				}
+			}
+			if sig.taintDirty {
+				sig.taintDirty = false
+				changed = true
+			}
+			if changed {
+				emit(id, sig)
+			}
+		}
+	}
+
 	// Archive completed signals
 	t.completed = append(t.completed, toArchive...)
 	// Keep completed list bounded
@@ -685,6 +795,113 @@ func (t *SignalOutcomeTracker) finishFeeNet(sig *TrackedSignal) bool {
 	r := 0.0
 	sig.FeeNetOutcome, sig.FeeNetR = store.V7FeeNetNone, &r
 	return true
+}
+
+// strictFetchInterval throttles native-bar backfill fetches for the
+// strict walk; bars are 1m and the walk tolerates a few minutes of lag.
+const strictFetchInterval = 5 * time.Minute
+
+// stepStrictFeeNet is the U44 strict twin of stepFeeNet: identical
+// OD-2 conventions (same anchor rule, stop first inside a bar, full
+// exit at TP1), but it consumes ONLY native backfill bars and keys
+// them by OPEN time — the backfill adapter stamps T with the bar's
+// close time, so the open is T-1m. Snapshot bars never advance this
+// walk: the snapshot feed is sparse and missed intrabar stop
+// touches the native bars caught (the +20.7R scoreboard inflation
+// over the 244-signal replay). TestU44StrictWalkMirrorsLegacy pins
+// the two walks to identical verdicts on identical native bars;
+// keep them in lockstep.
+func (t *SignalOutcomeTracker) stepStrictFeeNet(sig *TrackedSignal, candle TrackedCandle) bool {
+	if sig == nil || sig.StrictOutcome != "" || sig.StopPrice <= 0 || sig.TP1Price <= 0 {
+		return false
+	}
+	if candle.Source != TrackedCandleSourceBackfill {
+		return false
+	}
+	open := candle.T.Add(-time.Minute).Truncate(time.Minute)
+	placeMin := sig.SignalTime.Truncate(time.Minute).Add(time.Minute)
+	if open.Before(placeMin) {
+		return false
+	}
+	if open.After(sig.SignalTime.Add(t.config.TimeoutDuration)) {
+		return t.finishStrictFeeNet(sig)
+	}
+	long := sig.Direction == string(local.V7DirLong)
+	if !sig.StrictAnchored {
+		e := candle.Close
+		sig.StrictAnchored, sig.StrictEntry = true, e
+		switch {
+		case (long && e <= sig.StopPrice) || (!long && e >= sig.StopPrice):
+			sig.StrictOutcome = store.V7FeeNetDegenerateStop
+		case (long && e >= sig.TP1Price) || (!long && e <= sig.TP1Price):
+			sig.StrictOutcome = store.V7FeeNetDegenerateTP1
+		}
+		return true
+	}
+	hitStop := (long && candle.Low <= sig.StopPrice) || (!long && candle.High >= sig.StopPrice)
+	hitTP := (long && candle.High >= sig.TP1Price) || (!long && candle.Low <= sig.TP1Price)
+	switch {
+	case hitStop:
+		r := -1.0
+		sig.StrictOutcome, sig.StrictR = store.V7FeeNetStop, &r
+	case hitTP:
+		r, _ := store.V7FeeNetRRAtTP1(sig.StrictEntry, sig.StopPrice, sig.TP1Price, t.config.FeeNetCostPct)
+		sig.StrictOutcome, sig.StrictR = store.V7FeeNetTP1, &r
+	default:
+		return false
+	}
+	return true
+}
+
+// finishStrictFeeNet mirrors finishFeeNet on the strict fields.
+func (t *SignalOutcomeTracker) finishStrictFeeNet(sig *TrackedSignal) bool {
+	if sig.StopPrice <= 0 || sig.TP1Price <= 0 {
+		return false
+	}
+	if !sig.StrictAnchored {
+		sig.StrictOutcome = store.V7FeeNetNoAnchor
+		return true
+	}
+	r := 0.0
+	sig.StrictOutcome, sig.StrictR = store.V7FeeNetNone, &r
+	return true
+}
+
+// finishStrictFeeNetAtHorizon mirrors finishFeeNetAtHorizon.
+func (t *SignalOutcomeTracker) finishStrictFeeNetAtHorizon(sig *TrackedSignal, now time.Time) bool {
+	if sig == nil || sig.StrictOutcome != "" || !now.After(sig.SignalTime.Add(t.config.TimeoutDuration)) {
+		return false
+	}
+	return t.finishStrictFeeNet(sig)
+}
+
+// MarkTainted flags tracks registered at or after `since` whose
+// symbol's decision-cycle market data came from a fallback source.
+// Called by the trader after each context build with the U42 stamps
+// (market.Data.HasFallbackTimeframe). The flag is sticky and is
+// persisted on the next emitted outcome.
+func (t *SignalOutcomeTracker) MarkTainted(symbols map[string]bool, since time.Time) {
+	if len(symbols) == 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	mark := func(sig *TrackedSignal) {
+		if sig == nil || sig.TaintedForLearning || !symbols[sig.Symbol] {
+			return
+		}
+		if sig.SignalTime.Before(since) {
+			return
+		}
+		sig.TaintedForLearning = true
+		sig.taintDirty = true
+	}
+	for _, sig := range t.activeSignals {
+		mark(sig)
+	}
+	for _, sig := range t.feeNetPending {
+		mark(sig)
+	}
 }
 
 func (t *SignalOutcomeTracker) finalPnLPct(sig *TrackedSignal, exitPrice float64) float64 {
@@ -1195,6 +1412,9 @@ func (t *SignalOutcomeTracker) buildOutcome(sig *TrackedSignal, pnlPct float64) 
 		FeeNetR:                 sig.FeeNetR,
 		FeeNetEntry:             sig.FeeNetEntry,
 		DriftAtEntryPct:         sig.DriftAtEntryPct,
+		StrictFeeNetOutcome:     sig.StrictOutcome,
+		StrictFeeNetR:           sig.StrictR,
+		TaintedForLearning:      sig.TaintedForLearning,
 	}
 }
 

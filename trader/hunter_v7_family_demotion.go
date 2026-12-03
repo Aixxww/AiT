@@ -26,6 +26,12 @@ import (
 // The v7_family_demotion kill switch is read live from the trader's
 // strategy config on every cache refresh: disabling it stops demotion
 // (and the payload family fields) without a deploy.
+//
+// U45 note: this provider is now wrapped by the breaker-v2 provider
+// (trader/hunter_v7_breaker_v2.go). In breaker_v2_mode=enforce the
+// Wilson verdict here is telemetry — v2's CUSUM trips land at
+// episode 2-4 where this rule needs 14-26 — but the verdict is
+// still computed, logged, and merged underneath v2's.
 
 const v7FamilyImpairmentCacheTTL = 10 * time.Minute
 const v7FamilyImpairmentStaleTTL = 30 * time.Minute

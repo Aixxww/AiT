@@ -909,7 +909,7 @@ func (at *AutoTrader) applyConditionalRegistrationEffectiveSizing(candidate *ker
 		return nil
 	}
 	// 1. Stage-C guard reductions (same helpers as evaluateHunterV7ExecutionGuardAtPrice).
-	applyHunterV7RiskSizingPolicy(candidate, decision)
+	applyHunterV7RiskSizingPolicy(candidate, decision, at.riskV2CapsActive())
 	at.capHunterV7LowLiquidityPosition(decision, candidate)
 
 	// 2. Account-equity position value ratio cap (same derivation as executeOpen*WithRecord).
@@ -1201,6 +1201,15 @@ func (at *AutoTrader) enforceSingleTradeLossLimit(decision *kernel.Decision, cur
 	if decision == nil || maxLossPct <= 0 || currentPrice <= 0 || equity <= 0 || decision.PositionSizeUSD <= 0 || decision.StopLoss <= 0 {
 		return decision.PositionSizeUSD, false, nil
 	}
+	// U48: under risk caps v2, the v2 ladder (0.75/1.0/1.25%)
+	// replaces the legacy cap whenever it is tighter.
+	v2Binding := false
+	if at.riskV2CapsActive() && at.isHunterV7Strategy() {
+		if capPct := riskV2CapPct(decision); capPct < maxLossPct {
+			maxLossPct = capPct
+			v2Binding = true
+		}
+	}
 
 	var riskDistance float64
 	switch side {
@@ -1225,6 +1234,13 @@ func (at *AutoTrader) enforceSingleTradeLossLimit(decision *kernel.Decision, cur
 	maxPositionSize := maxLossUSD / stopLossMovePct
 	if maxPositionSize <= 0 {
 		return decision.PositionSizeUSD, false, fmt.Errorf("❌ [RISK CONTROL] Invalid stop-loss risk for %s", decision.Symbol)
+	}
+	// U48 min-notional reconciliation: when the v2 cap is the
+	// binding constraint and it implies a position below the
+	// exchange minimum, reject — never upsize to fit the minimum.
+	if v2Binding && maxPositionSize < riskV2MinNotionalUSD {
+		return decision.PositionSizeUSD, false, fmt.Errorf("❌ [U48] %s capped position %.2f USDT is below the %.0f USDT exchange minimum at this stop distance (min_notional_exceeds_risk_cap)",
+			decision.Symbol, maxPositionSize, riskV2MinNotionalUSD)
 	}
 	logger.Infof("  ⚠️ [RISK CONTROL] %s estimated SL loss %.2f USDT exceeds %.2f%% equity cap %.2f USDT; reducing position %.2f → %.2f USDT",
 		decision.Symbol, estimatedLoss, maxLossPct, maxLossUSD, decision.PositionSizeUSD, maxPositionSize)
@@ -2033,7 +2049,7 @@ func (at *AutoTrader) evaluateHunterV7ExecutionGuardInternal(ctx *kernel.Context
 	}
 
 	// Stage C (explicit position mutation) — applied only after all pure guards pass.
-	applyHunterV7RiskSizingPolicy(candidate, decision)
+	applyHunterV7RiskSizingPolicy(candidate, decision, at.riskV2CapsActive())
 	at.capHunterV7LowLiquidityPosition(decision, candidate)
 
 	return hunterV7GuardOutcome{Candidate: candidate}
@@ -2616,11 +2632,11 @@ func validateHunterV7RiskTagCombos(candidate *kernel.CandidateCoin, decision *ke
 	if err := validateHunterV7RiskTagCombosOnly(candidate, decision); err != nil {
 		return err
 	}
-	applyHunterV7RiskSizingPolicy(candidate, decision)
+	applyHunterV7RiskSizingPolicy(candidate, decision, false)
 	return nil
 }
 
-func applyHunterV7RiskSizingPolicy(candidate *kernel.CandidateCoin, decision *kernel.Decision) {
+func applyHunterV7RiskSizingPolicy(candidate *kernel.CandidateCoin, decision *kernel.Decision, riskV2Active bool) {
 	if candidate == nil || decision == nil {
 		return
 	}
@@ -2659,7 +2675,10 @@ func applyHunterV7RiskSizingPolicy(candidate *kernel.CandidateCoin, decision *ke
 	if containsStringValue(tags, "range_expansion_exhaustion") || containsStringValue(tags, "velocity_decelerating") {
 		apply(0.50, 10, "event_exhaustion_or_deceleration")
 	}
-	if strings.EqualFold(candidate.V7ExecutionTier, "REVIEWABLE") {
+	if strings.EqualFold(candidate.V7ExecutionTier, "REVIEWABLE") && !riskV2Active {
+		// U48: under risk caps v2 this automatic half-size is the
+		// EXEC>REV inversion and is removed; the v2 loss ladder
+		// (REV base 0.75% vs EXEC standard 1.0%) governs instead.
 		apply(0.50, 10, "reviewable_tier")
 	}
 
