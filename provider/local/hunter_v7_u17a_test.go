@@ -152,10 +152,10 @@ func u17aSigID(cycle int, sig V7SignalOutput) string {
 // built by BuildV7PreMoveRadar and appended after filtering, so they must
 // not be replay inputs.
 var u17aRadarWatchSetups = map[V7SetupType]bool{
-	V7SetupPreBreakoutWatch: true,
-	V7SetupPreDistribution:  true,
+	V7SetupPreBreakoutWatch:  true,
+	V7SetupPreDistribution:   true,
 	V7SetupAccumulationWatch: true,
-	V7SetupPreSqueezeWatch:  true,
+	V7SetupPreSqueezeWatch:   true,
 }
 
 // u17aLoadRun2 loads sig2b.json and returns per-cycle router inputs (native

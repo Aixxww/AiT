@@ -41,9 +41,12 @@ func (s *Store) HunterV7CellOutcomeStats(setupType, direction, stageCode string,
 		return V7CellOutcomeStats{}, false
 	}
 	cutoff := now.AddDate(0, 0, -V7CellOutcomeStatsWindowDays).Unix()
-	query := `SELECT COUNT(*), AVG(CASE WHEN fee_net_r > 0 THEN 100.0 ELSE 0.0 END), AVG(fee_net_r)
+	// U44: the scoreboard is strict — prefer the native-bar walk,
+	// fall back to the legacy walk only where strict has no verdict,
+	// and never learn from fallback-tainted rows.
+	query := `SELECT COUNT(*), AVG(CASE WHEN COALESCE(strict_fee_net_r, fee_net_r) > 0 THEN 100.0 ELSE 0.0 END), AVG(COALESCE(strict_fee_net_r, fee_net_r))
 		FROM hunter_v7_signal_records
-		WHERE setup_type = ? AND direction = ? AND fee_net_r IS NOT NULL AND unixepoch(timestamp) >= ?`
+		WHERE setup_type = ? AND direction = ? AND COALESCE(strict_fee_net_r, fee_net_r) IS NOT NULL AND COALESCE(tainted_for_learning, 0) = 0 AND unixepoch(timestamp) >= ?`
 	args := []interface{}{setupType, direction, cutoff}
 	if stageCode != "" {
 		query += ` AND reason_codes LIKE ?`

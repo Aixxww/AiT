@@ -15,7 +15,7 @@ import (
 // pending entry's confirmation code is set directly (same package).
 
 func bar5m(open time.Time, h, l, c float64) datafetch.Kline {
-	return datafetch.Kline{OpenTime: open.UnixMilli(), CloseTime: open.Add(5 * time.Minute).UnixMilli() - 1, High: h, Low: l, Close: c}
+	return datafetch.Kline{OpenTime: open.UnixMilli(), CloseTime: open.Add(5*time.Minute).UnixMilli() - 1, High: h, Low: l, Close: c}
 }
 
 func registerConfirmEntry(t *testing.T, at *AutoTrader, code string, t0 time.Time) *hunterV7PendingEntry {
@@ -158,6 +158,59 @@ func TestU35ConfirmEntryChaseCollarCancels(t *testing.T) {
 	}
 }
 
+// U41 regression: with a 2% stop the legacy chase collar allows a
+// close up to 0.70% past the trigger, but the micro-refresh drift cap
+// is 0.45% — the AKE (0.497%), H (0.55%) and LIGHT (0.583%) fires all
+// passed the collar and then died at the drift gate. The unified
+// limit must cancel them at the collar instead, while a close inside
+// the cap (0.40%) still fires.
+func TestU41ConfirmEntryUnifiedChaseLimit(t *testing.T) {
+	cases := []struct {
+		name      string
+		close     float64
+		wantFired bool
+	}{
+		{"ake_0.497", 100.497, false},
+		{"h_0.55", 100.55, false},
+		{"light_0.583", 100.583, false},
+		{"inside_cap_0.40", 100.40, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			at, _, fired := condTrader(true)
+			t0 := time.Date(2026, 11, 18, 10, 0, 30, 0, time.UTC)
+			m := t0.Truncate(time.Minute)
+			p := registerConfirmEntry(t, at, "5m_or_15m_close_above_trigger", t0)
+			p.Invalidation = 98 // widen the stop to 2.0: collar alone would allow 0.70%
+			p.Decision.HunterV7MaxDriftPct = 0.45
+			oneMin := []datafetch.Kline{
+				bar(m.Add(time.Minute), 100.2, 99.5, 100.1),
+				bar(m.Add(2*time.Minute), 100.3, 99.6, 100.2),
+				bar(m.Add(3*time.Minute), 100.4, 99.7, 100.3),
+				bar(m.Add(4*time.Minute), 100.6, 99.8, 100.5),
+			}
+			fiveMin := []datafetch.Kline{bar5m(m, tc.close+0.1, 99.5, tc.close)}
+			at.conditional.barsByTF = func(_ string, tf string) []datafetch.Kline {
+				if tf == "5m" {
+					return fiveMin
+				}
+				return oneMin
+			}
+			at.conditional.bars = func(string) []datafetch.Kline { return oneMin }
+			at.checkHunterV7ConditionalEntries(m.Add(6 * time.Minute))
+			if tc.wantFired {
+				if len(*fired) != 1 || len(at.pendingConditionalEntries()) != 0 {
+					t.Fatalf("close %.3f inside the unified limit must fire: fired=%d pending=%d", tc.close, len(*fired), len(at.pendingConditionalEntries()))
+				}
+			} else {
+				if len(*fired) != 0 || len(at.pendingConditionalEntries()) != 0 {
+					t.Fatalf("close %.3f beyond the unified limit must be collar-cancelled: fired=%d pending=%d", tc.close, len(*fired), len(at.pendingConditionalEntries()))
+				}
+			}
+		})
+	}
+}
+
 // Entries without a closed-bar confirmation code keep the legacy 1m
 // close-through semantics unchanged.
 func TestU35PlainEntryStillFiresOn1m(t *testing.T) {
@@ -194,7 +247,7 @@ func TestU35VerticalExtensionCap(t *testing.T) {
 		t.Fatalf("vertical move must be tagged: %v", cand.V7RiskTags)
 	}
 	d := &kernel.Decision{Symbol: "IGNUSDT", PositionSizeUSD: 100}
-	applyHunterV7RiskSizingPolicy(cand, d)
+	applyHunterV7RiskSizingPolicy(cand, d, false)
 	if d.PositionSizeUSD != 50 {
 		t.Fatalf("c5b tag must halve the size: got %.2f", d.PositionSizeUSD)
 	}

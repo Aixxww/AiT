@@ -63,7 +63,11 @@ func u4GuardTrader() *AutoTrader {
 	at.config.StrategyConfig.RiskControl.MaxPositions = 2
 	at.config.StrategyConfig.RiskControl.MinRiskRewardRatio = 1.2
 	at.config.StrategyConfig.RiskControl.MinStopLossPriceMovePct = 2.0
-	at.config.StrategyConfig.RiskControl.MaxTakeProfitPriceMovePct = 3.5
+	// U39: 4.0 (was 3.5). Under the honest fee-net gate the feasible
+	// stop band at cap 3.5 is [2.0%, 2.64%], narrower than these
+	// fixtures' scan→retest price spread, so no invalidation could
+	// pass at both prices; cap 4.0 widens the band to 3.06%.
+	at.config.StrategyConfig.RiskControl.MaxTakeProfitPriceMovePct = 4.0
 	at.config.StrategyConfig.RiskControl.MaxEntryPriceDeviationPct = 0.5
 	at.strategyEngine = kernel.NewStrategyEngine(at.config.StrategyConfig)
 	return at
@@ -201,15 +205,20 @@ func u4BuildAssembledCandidate(t *testing.T, tc u4GuardCase, geom kernel.HunterV
 func u4GuardCases() []u4GuardCase {
 	return []u4GuardCase{
 		{
-			name:            "C16_BLESSUSDT",
-			symbol:          "BLESSUSDT",
-			setupType:       local.V7SetupBreakdownShort,
-			zone:            local.V7PriceZone{Lower: 0.013816808611979915, Upper: 0.013949536417822414},
-			invalidation:    0.014162876000000001,
+			name:      "C16_BLESSUSDT",
+			symbol:    "BLESSUSDT",
+			setupType: local.V7SetupBreakdownShort,
+			zone:      local.V7PriceZone{Lower: 0.013816808611979915, Upper: 0.013949536417822414},
+			// U39: invalidation raised 0.014162876 → 0.01419 so the
+			// stop at the 60%-retest price (0.0138964) is 2.11%
+			// instead of 1.92% — the historical value only cleared
+			// the 2.0% floor under the deleted stop-widening
+			// simulation. decisionSL moves with it (they were equal).
+			invalidation:    0.01419,
 			tp0:             0.013806906726227251,
 			tp1:             0.01290182148192,
 			tp2:             0.012116740655535068,
-			decisionSL:      0.014162876,
+			decisionSL:      0.01419,
 			decisionTP:      0.013105630874714442,
 			confidence:      82,
 			pScan:           0.013858,
@@ -228,15 +237,17 @@ func u4GuardCases() []u4GuardCase {
 			wantGuardErr:    "❌ [HUNTER V7 GUARD] breakdown_momentum_short BLESSUSDT blocked: required confirmation 5m_or_15m_close_below_trigger failed (confirmation_missing)",
 		},
 		{
-			name:            "C18_ICNTUSDT",
-			symbol:          "ICNTUSDT",
-			setupType:       local.V7SetupAltLadderShort,
-			zone:            local.V7PriceZone{Lower: 0.29349855988945545, Upper: 0.2966459430940239},
-			invalidation:    0.300979,
+			name:      "C18_ICNTUSDT",
+			symbol:    "ICNTUSDT",
+			setupType: local.V7SetupAltLadderShort,
+			zone:      local.V7PriceZone{Lower: 0.29349855988945545, Upper: 0.2966459430940239},
+			// U39: invalidation 0.300979 → 0.3013 (stop at the 60%
+			// retest price 1.89% → 2.00%+); decisionSL follows.
+			invalidation:    0.3013,
 			tp0:             0.2903468526851314,
 			tp1:             0.2757250939416751,
 			tp2:             0.26024736790162345,
-			decisionSL:      0.30098,
+			decisionSL:      0.3013,
 			decisionTP:      0.27902,
 			confidence:      76,
 			pScan:           0.294500,
@@ -255,19 +266,31 @@ func u4GuardCases() []u4GuardCase {
 			wantGuardErr:    "❌ [HUNTER V7 GUARD] alt_ladder_breakdown_short ICNTUSDT blocked: required confirmation 5m_or_15m_close_below_trigger failed (confirmation_missing)",
 		},
 		{
-			name:            "C31_PONSUSDT",
-			symbol:          "PONSUSDT",
-			setupType:       local.V7SetupAltLadderShort,
-			zone:            local.V7PriceZone{Lower: 0.1006455034011606, Upper: 0.10144534985465585},
-			invalidation:    0.10291800000000001,
+			name:      "C31_PONSUSDT",
+			symbol:    "PONSUSDT",
+			setupType: local.V7SetupAltLadderShort,
+			// U39: fixture geometry re-based (zone lower 0.1006455 →
+			// 0.10085, invalidation 0.102918 → 0.10326, pLive 0.1005 →
+			// 0.10082; decisionSL follows the invalidation). The
+			// historical values only worked under the deleted
+			// mutation chain: the stop sat exactly on the 2.0% floor
+			// at scan (float dust decided), fell to 1.77% at the 60%
+			// retest price, and any wider honest stop breaches the
+			// soft-release 2.45% stop gate at the old pLive. The new
+			// values keep every relationship the case exercises
+			// (scan inside zone, live dip below lower, retest at
+			// 60%) with the stop at 2.29% / 2.42% / 2.03% at scan /
+			// live / retest respectively.
+			zone:            local.V7PriceZone{Lower: 0.10085, Upper: 0.10144534985465585},
+			invalidation:    0.10326,
 			tp0:             0.10011029745610295,
 			tp1:             0.0952076579068888,
 			tp2:             0.09053744293007326,
-			decisionSL:      0.10292,
+			decisionSL:      0.10326,
 			decisionTP:      0.09623,
 			confidence:      74,
 			pScan:           0.100900,
-			pLive:           0.100500,
+			pLive:           0.10082,
 			taker15m:        0.334,
 			oi1h:            2.04,
 			oi4h:            1.5,
@@ -880,8 +903,8 @@ func u5cBuild200Raw15mKlines(promptTime time.Time, zone local.V7PriceZone, lastC
 	const iv = 15 * time.Minute
 	formingOpen := promptTime.Truncate(iv)
 	zoneMid := (zone.Lower + zone.Upper) / 2
-	base := zoneMid * 0.995      // low baseline so EMA20 stays below lastClosedClose
-	spike := zone.Upper * 1.12   // high-volume spike inside trailing 20 bars to lift VWAP20
+	base := zoneMid * 0.995    // low baseline so EMA20 stays below lastClosedClose
+	spike := zone.Upper * 1.12 // high-volume spike inside trailing 20 bars to lift VWAP20
 	out := make([]market.Kline, 200)
 	for i := 0; i < 199; i++ {
 		openAt := formingOpen.Add(-time.Duration(199-i) * iv)

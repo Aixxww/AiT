@@ -34,19 +34,40 @@ type KlineBar struct {
 	Volume float64 `json:"volume"` // Volume
 }
 
+// HasFallbackTimeframe reports whether any timeframe of this
+// symbol was served by the CoinAnk fallback rather than the primary
+// Binance feed (U42). LLM reduce decisions taken on such a snapshot
+// are guarded in the trader; before U42 the fallback was silent and
+// indistinguishable from primary data.
+func (d *Data) HasFallbackTimeframe() bool {
+	if d == nil {
+		return false
+	}
+	for _, tf := range d.TimeframeData {
+		if tf != nil && tf.Source == "coinank" {
+			return true
+		}
+	}
+	return false
+}
+
 // TimeframeSeriesData series data for a single timeframe
 type TimeframeSeriesData struct {
-	Timeframe   string     `json:"timeframe"`    // Timeframe identifier, e.g. "5m", "15m", "1h"
-	Klines      []KlineBar `json:"klines"`       // Full OHLCV kline data
-	MidPrices    []float64  `json:"mid_prices"`   // Price series (deprecated, kept for compatibility)
-	EMA20Values  []float64  `json:"ema20_values"` // EMA20 series
-	VWAP20Values []float64  `json:"-"`            // 20-bar rolling VWAP series (suffix-aligned with Klines, computed over full raw history)
-	EMA50Values  []float64  `json:"ema50_values"` // EMA50 series
-	MACDValues  []float64  `json:"macd_values"`  // MACD series
-	RSI7Values  []float64  `json:"rsi7_values"`  // RSI7 series
-	RSI14Values []float64  `json:"rsi14_values"` // RSI14 series
-	Volume      []float64  `json:"volume"`       // Volume series (deprecated, use Klines)
-	ATR14       float64    `json:"atr14"`        // ATR14
+	Timeframe string `json:"timeframe"` // Timeframe identifier, e.g. "5m", "15m", "1h"
+	// U42 provenance, stamped unconditionally at build time.
+	Source          string     `json:"source,omitempty"`             // binance | coinank | hyperliquid
+	QuotePair       string     `json:"quote_pair,omitempty"`         // the requested pair, e.g. BTCUSDT
+	FetchedAtUnixMs int64      `json:"fetched_at_unix_ms,omitempty"` // build time of this series
+	Klines          []KlineBar `json:"klines"`                       // Full OHLCV kline data
+	MidPrices       []float64  `json:"mid_prices"`                   // Price series (deprecated, kept for compatibility)
+	EMA20Values     []float64  `json:"ema20_values"`                 // EMA20 series
+	VWAP20Values    []float64  `json:"-"`                            // 20-bar rolling VWAP series (suffix-aligned with Klines, computed over full raw history)
+	EMA50Values     []float64  `json:"ema50_values"`                 // EMA50 series
+	MACDValues      []float64  `json:"macd_values"`                  // MACD series
+	RSI7Values      []float64  `json:"rsi7_values"`                  // RSI7 series
+	RSI14Values     []float64  `json:"rsi14_values"`                 // RSI14 series
+	Volume          []float64  `json:"volume"`                       // Volume series (deprecated, use Klines)
+	ATR14           float64    `json:"atr14"`                        // ATR14
 	// Bollinger Bands (period 20, std dev multiplier 2)
 	BOLLUpper  []float64 `json:"boll_upper"`  // Upper band
 	BOLLMiddle []float64 `json:"boll_middle"` // Middle band (SMA)

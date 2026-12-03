@@ -16,30 +16,50 @@ func stopCoin(stack string, riskPct, rewardPct float64) CandidateCoin {
 	return c
 }
 
-// U4/P2b: the assembly RR check simulates the stop widening with the T2
-// floor for T2 candidates and the strategy floor for native ones.
+// U4/P2b + U39: the assembly RR check resolves the stop floor per
+// stack (T2 floor for T2 candidates, strategy floor for native ones).
+// U39 removed the widening simulation: RR is computed on the raw stop,
+// and a sub-floor stop is flagged (minStopFloorApplied) so admission
+// demotes it with stop_below_floor — it is never scored on an imaginary
+// widened stop.
 func TestBackendCappedRRUsesT2StopFloorForT2Only(t *testing.T) {
 	g := defaultGeometry() // native MinSLMovePct 2.0, T2MinSLMovePct unset -> 0.5
-	// Risk 1%, reward 1.8% (T2 TP1 at 1.8R): RR 1.8 at the 0.5 floor, but
-	// 1.8/2.1 = 0.86 once widened to the native 2.0 floor.
+	// Risk 1%, reward 1.8%: above the T2 floor (0.5), fee-net RR on the
+	// raw stop is (1.8-0.15)/(1.0+0.15) = 1.43 >= 1.2.
 	if r := hunterV7BackendCappedRRWaitReason(stopCoin(local.V7StackT2, 1.0, 1.8), g); r != "" {
 		t.Fatalf("T2 1%% stop must keep its own distance under the 0.5%% floor, got %q", r)
 	}
+	// The same raw geometry under the native floor (1.5) fails on its
+	// own fee-net RR (1.43 < 1.5) — no widening is simulated anymore.
 	if r := hunterV7BackendCappedRRWaitReason(stopCoin("", 1.0, 1.8), g); r != "backend_rr_infeasible" {
-		t.Fatalf("native 1%% stop must still be widened to the 2%% floor, got %q", r)
+		t.Fatalf("native candidate at fee-net RR 1.43 must fail the 1.5 floor, got %q", r)
 	}
-	// Risk 0.3% is widened to 0.5+0.10: reward 0.66 -> RR 1.1 < 1.2.
-	if r := hunterV7BackendCappedRRWaitReason(stopCoin(local.V7StackT2, 0.3, 0.66), g); r != "backend_rr_infeasible" {
-		t.Fatalf("T2 stop below the floor must be simulated at floor+buffer, got %q", r)
+	// Risk 0.3% is below the T2 floor: the eval flags it instead of
+	// widening it to 0.5+0.10. Reward 0.66 also fails RR on the raw
+	// stop ((0.66-0.15)/(0.3+0.15) = 1.13 < 1.2).
+	sub := stopCoin(local.V7StackT2, 0.3, 0.66)
+	if res := hunterV7BackendCappedRREval(sub, g, false); !res.minStopFloorApplied {
+		t.Fatalf("T2 0.3%% stop must be flagged below the 0.5%% floor")
 	}
-	if r := hunterV7BackendCappedRRWaitReason(stopCoin(local.V7StackT2, 0.3, 1.08), g); r != "" {
-		t.Fatalf("T2 0.3%% stop with reward 1.08 (fee-net RR 1.24 at the widened 0.6 stop) must pass, got %q", r)
+	if r := hunterV7BackendCappedRRWaitReason(sub, g); r != "backend_rr_infeasible" {
+		t.Fatalf("T2 0.3%% stop with reward 0.66 must fail RR on its raw stop, got %q", r)
 	}
-	// A configured T2 floor is used as is.
+	// With reward 1.08 the raw fee-net RR (2.07) clears the floor, so
+	// the RR wait reason is empty — but the stop is still below the
+	// floor, and admission (not the RR check) demotes it.
+	sub2 := stopCoin(local.V7StackT2, 0.3, 1.08)
+	if res := hunterV7BackendCappedRREval(sub2, g, false); !res.minStopFloorApplied {
+		t.Fatalf("T2 0.3%% stop must be flagged below the floor regardless of RR")
+	}
+	if r := hunterV7BackendCappedRRWaitReason(sub2, g); r != "" {
+		t.Fatalf("T2 0.3%% stop with reward 1.08 passes the RR check on its raw stop, got %q", r)
+	}
+	// A configured T2 floor is used as is: at floor 1.5 a 1% stop is
+	// below the floor and flagged (pre-U39 it was widened to 1.6% and
+	// failed RR 1.2 on the imaginary stop).
 	g.T2MinSLMovePct = 1.5
-	// 1% is widened to 1.6%: 1.8 / 1.6 = 1.125 < 1.2.
-	if r := hunterV7BackendCappedRRWaitReason(stopCoin(local.V7StackT2, 1.0, 1.8), g); r != "backend_rr_infeasible" {
-		t.Fatalf("configured T2 floor 1.5 must widen a 1%% stop and fail RR 1.2, got %q", r)
+	if res := hunterV7BackendCappedRREval(stopCoin(local.V7StackT2, 1.0, 1.8), g, false); !res.minStopFloorApplied {
+		t.Fatalf("configured T2 floor 1.5 must flag a 1%% stop as below floor")
 	}
 }
 

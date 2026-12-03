@@ -273,7 +273,7 @@ func TestPassthrough173Strategy07Template(t *testing.T) {
 		"仍以 confirmation_missing 在本步阻断并在 reasoning 中点名该 code",
 	)
 	assertNotContains173(t, "strategy-07 sections", role+dp,
-		"唯一所缺",   // false premise: other items can also be missing
+		"唯一所缺",      // false premise: other items can also be missing
 		"market 字段", // no market namespace exists in the legacy payload
 	)
 

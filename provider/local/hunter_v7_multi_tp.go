@@ -126,13 +126,26 @@ func CalcMultiTimeframeTP(
 	}
 
 	// Recent high/low * 0.995 (near structure)
+	var structureTP1 float64
 	if isLong && recentHigh > 0 {
-		tp1Candidates = append(tp1Candidates, recentHigh*0.995)
+		structureTP1 = recentHigh * 0.995
+		tp1Candidates = append(tp1Candidates, structureTP1)
 	} else if !isLong && recentLow > 0 {
-		tp1Candidates = append(tp1Candidates, recentLow*1.005)
+		structureTP1 = recentLow * 1.005
+		tp1Candidates = append(tp1Candidates, structureTP1)
 	}
 
 	tp1Price := medianInDirection(isLong, entryPrice, tp1Candidates)
+	// U39: TP1 never reaches past the nearest opposing structure. The
+	// structure candidate already carries its pad (0.995 / 1.005); when
+	// it is a valid in-direction level, cap the median at it.
+	if structureTP1 > 0 && tp1Price > 0 {
+		if isLong && structureTP1 > entryPrice && tp1Price > structureTP1 {
+			tp1Price = structureTP1
+		} else if !isLong && structureTP1 < entryPrice && tp1Price < structureTP1 {
+			tp1Price = structureTP1
+		}
+	}
 	if tp1Price <= 0 {
 		tp1Price = tp0Price // fallback
 	}
@@ -358,7 +371,17 @@ func nearestInDirection(isLong bool, entry float64, candidates []float64) float6
 	return valid[len(valid)-1] // closest below entry
 }
 
-// medianInDirection returns the median candidate in the profitable direction.
+// medianInDirection returns the median candidate in the profitable
+// direction, measured by distance from entry. Candidates are sorted by
+// distance ascending and the lower median (index (n-1)/2) is returned.
+//
+// U39: the former implementation sorted by raw price and took index
+// len/2, which for an even candidate count picked the FARTHER of the
+// two middle values for longs (e.g. with [1.5R, 1.5*ATR1h] it took the
+// ATR projection whenever it was larger) — one of the two mechanisms
+// that pushed median planned TP1 to 2.25R against a 1.08R median MFE.
+// The distance-ordered lower median is side-symmetric and never picks
+// a farther candidate over a nearer middle one.
 func medianInDirection(isLong bool, entry float64, candidates []float64) float64 {
 	valid := make([]float64, 0, len(candidates))
 	for _, c := range candidates {
@@ -374,13 +397,10 @@ func medianInDirection(isLong bool, entry float64, candidates []float64) float64
 	if len(valid) == 0 {
 		return 0
 	}
-	sort.Float64s(valid)
-	mid := len(valid) / 2
-	if isLong {
-		return valid[mid]
-	}
-	// For short, sort ascending; median is in the middle (larger = closer to entry)
-	return valid[mid]
+	sort.Slice(valid, func(i, j int) bool {
+		return math.Abs(valid[i]-entry) < math.Abs(valid[j]-entry)
+	})
+	return valid[(len(valid)-1)/2]
 }
 
 // calcRR computes risk-reward ratio given entry, stop, and target.

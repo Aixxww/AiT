@@ -16,37 +16,37 @@ import (
 
 func u14BaseExecutableShortCandidate(symbol, setup string, zone local.V7PriceZone, price float64) CandidateCoin {
 	return CandidateCoin{
-		Symbol:              symbol,
-		Sources:             []string{"hunter_v7"},
-		Direction:           "SHORT",
-		V7SignalID:          "sig-u14-" + strings.ToLower(symbol),
-		V7SetupType:         setup,
-		V7Status:            "TRIGGERED",
-		V7MarketRegime:      "trend_down",
-		V7EntryMode:         "breakout",
-		V7Confidence:        "B",
-		V7RiskLevel:         "MEDIUM",
-		V7AIPriority:        75,
-		V7SetupScore:        74,
-		V7TimingScore:       70,
-		V7RegimeFitScore:    72,
-		V7LiquidityScore:    80,
-		V7RiskScore:         30,
-		V7ExecutionTier:     "EXECUTABLE",
-		V7TierReason:        "alt_ladder_short_ready_strong_confirmed",
-		V7EntryZone:         zone,
-		V7Invalidation:      local.V7InvalidationRule{Price: zone.Upper * 1.03, Reason: "structural_stop"},
-		V7Targets:           []local.V7Target{{Price: zone.Lower * 0.96}, {Price: zone.Lower * 0.93}},
-		V7TP0Price:          zone.Lower * 0.985,
-		V7TP1Price:          zone.Lower * 0.96,
-		V7TP2Price:          zone.Lower * 0.93,
-		V7RequiredConfirms:  []string{"live_price_in_entry_zone", "taker_buy_15m_lt_0_48"},
-		V7ReasonCodes:       []string{setup},
-		V7RiskTags:          []string{"execution_stop_tightened"},
-		V7PriceContext:      &local.V7PriceContext{Last: price},
-		V7DerivativesCtx:    &local.V7DerivativesContext{TakerBuy15m: 0.41, OIChange1h: -0.6, OIChange4h: -1.2},
-		V7ConfirmSummary:    &local.V7ConfirmationSummary{PassedHard: true, PassedReview: true},
-		V7ExecutionContext:  &local.V7ExecutionContext{DataQuality: "complete_for_execution"},
+		Symbol:             symbol,
+		Sources:            []string{"hunter_v7"},
+		Direction:          "SHORT",
+		V7SignalID:         "sig-u14-" + strings.ToLower(symbol),
+		V7SetupType:        setup,
+		V7Status:           "TRIGGERED",
+		V7MarketRegime:     "trend_down",
+		V7EntryMode:        "breakout",
+		V7Confidence:       "B",
+		V7RiskLevel:        "MEDIUM",
+		V7AIPriority:       75,
+		V7SetupScore:       74,
+		V7TimingScore:      70,
+		V7RegimeFitScore:   72,
+		V7LiquidityScore:   80,
+		V7RiskScore:        30,
+		V7ExecutionTier:    "EXECUTABLE",
+		V7TierReason:       "alt_ladder_short_ready_strong_confirmed",
+		V7EntryZone:        zone,
+		V7Invalidation:     local.V7InvalidationRule{Price: zone.Upper * 1.03, Reason: "structural_stop"},
+		V7Targets:          []local.V7Target{{Price: zone.Lower * 0.96}, {Price: zone.Lower * 0.93}},
+		V7TP0Price:         zone.Lower * 0.985,
+		V7TP1Price:         zone.Lower * 0.96,
+		V7TP2Price:         zone.Lower * 0.93,
+		V7RequiredConfirms: []string{"live_price_in_entry_zone", "taker_buy_15m_lt_0_48"},
+		V7ReasonCodes:      []string{setup},
+		V7RiskTags:         []string{"execution_stop_tightened"},
+		V7PriceContext:     &local.V7PriceContext{Last: price},
+		V7DerivativesCtx:   &local.V7DerivativesContext{TakerBuy15m: 0.41, OIChange1h: -0.6, OIChange4h: -1.2},
+		V7ConfirmSummary:   &local.V7ConfirmationSummary{PassedHard: true, PassedReview: true},
+		V7ExecutionContext: &local.V7ExecutionContext{DataQuality: "complete_for_execution"},
 	}
 }
 
@@ -304,7 +304,7 @@ func TestU14_AllAuditedScanTimeGuards_Coverage(t *testing.T) {
 
 	t.Run("whale_flow_guards", func(t *testing.T) {
 		c := u14BaseExecutableLongCandidate("WHALEUSDT", "whale_flow_reversal", zone, 106.25) // zone_pos=62.5% > 45%
-		c.V7DerivativesCtx.TakerBuy15m = 0.51                                                // < 0.56
+		c.V7DerivativesCtx.TakerBuy15m = 0.51                                                 // < 0.56
 		b := EvaluateHunterV7ScanGuardBlocks(c, 106.25, nil, HunterV7ExecutionGeometry{})
 		if blk, ok := hasGuard(b, V7ScanGuardWhaleFlowZonePosMax); !ok || blk.Actual != "zone_pos 62.5%" || blk.Required != "max 45%" {
 			t.Fatalf("expected whale_flow_zone_pos_max, got %+v", b)
@@ -453,6 +453,14 @@ func TestU14_HybridV2DeletedTokensNeverLeakViaGuardBlocks(t *testing.T) {
 // TestU14_GoldenUniverse_ZeroTierOrVerdictChanges confirms that on the frozen
 // golden universe (universe-20260726.json), U14 introduces zero tier/verdict
 // changes and zero spurious annotations on passing candidates.
+//
+// U39 supersedes the "at least one E/R row" premise: the frozen
+// universe's only two assembly E/R rows (OPUSDT, SANDUSDT) were
+// carried by the removed stop-widening fiction — at their RR
+// reference prices their raw stops sit below the 2% floor — so both
+// now demote to WATCH/stop_below_floor and the universe has no E/R
+// rows. The U14 invariant itself (no scan-guard blocks on E/R rows)
+// is unchanged and still asserted.
 func TestU14_GoldenUniverse_ZeroTierOrVerdictChanges(t *testing.T) {
 	fixturePath := filepath.Join("..", "provider", "local", "testdata", "golden", "universe-20260726.json")
 	fixture, err := local.LoadV7GoldenFixture(fixturePath)
@@ -475,9 +483,24 @@ func TestU14_GoldenUniverse_ZeroTierOrVerdictChanges(t *testing.T) {
 			}
 		}
 	}
-	if erCount == 0 {
-		t.Fatalf("expected at least one E/R row in golden universe")
+	// U39: the frozen universe's two fiction-carried E/R rows now
+	// demote on their raw stops; pin that outcome so any future
+	// restoration of E/R rows here is a deliberate change.
+	for _, sym := range []string{"OPUSDT", "SANDUSDT"} {
+		found := false
+		for _, c := range coins {
+			if c.Symbol == sym {
+				found = true
+				if c.V7ExecutionTier != "WATCH" || c.V7TierReason != "stop_below_floor" {
+					t.Fatalf("%s = %s/%s, want WATCH/stop_below_floor (U39)", sym, c.V7ExecutionTier, c.V7TierReason)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("%s missing from golden universe assembly", sym)
+		}
 	}
+	t.Logf("golden universe E/R rows after U39: %d", erCount)
 }
 
 // TestU14_FinalizeHunterV7Tiers_ReEvaluatesAtLivePromptPrice verifies the full
@@ -513,7 +536,11 @@ func TestU14_FinalizeHunterV7Tiers_ReEvaluatesAtLivePromptPrice(t *testing.T) {
 		// At 1.021 the capped fee-net RR at the live price is 1.13 < 1.2 —
 		// the candidate now fails the fee-net floor by design, which is
 		// not what this scan-guard test exercises.
-		Invalidation:     local.V7InvalidationRule{Price: scanPrice * 1.012, Reason: "structural_stop"},
+		// U39: the historical fixture stop was scanPrice*1.012 (1.2%),
+		// feasible only while sub-floor stops were widened at
+		// execution; 1.021 gives an executable 2.1% stop so the U14
+		// scan-guard re-evaluation below remains the subject.
+		Invalidation:     local.V7InvalidationRule{Price: scanPrice * 1.021, Reason: "structural_stop"},
 		Targets:          []local.V7Target{{Price: scanPrice * 0.96}, {Price: scanPrice * 0.93}},
 		TP0Price:         scanPrice * 0.985,
 		TP1Price:         scanPrice * 0.96,
@@ -544,6 +571,14 @@ func TestU14_FinalizeHunterV7Tiers_ReEvaluatesAtLivePromptPrice(t *testing.T) {
 				cfg = store.GetDefaultStrategyConfig("en")
 				cfg.CoinSource.SourceType = "hunter_v7"
 			}
+			// U39: mirror the production AIK11 strategy config
+			// (max_take_profit_price_move_pct = 5.5). Under the 3.0
+			// library default cap, this fixture's live-price stop
+			// (2.59% at the 2.8% zone position) cannot clear the
+			// fee-net RR floor even at the cap (max ≈1.04 < 1.2), so
+			// the finalize re-evaluation would demote it on geometry
+			// and the scan-guard behavior under test would never run.
+			cfg.RiskControl.MaxTakeProfitPriceMovePct = 5.5
 			eng := NewStrategyEngine(&cfg)
 			cands := AssembleHunterV7CandidateCoins([]local.V7SignalOutput{sig}, "BOTH", eng.hunterV7ExecutionGeometry())
 			if len(cands) != 1 || len(cands[0].V7ScanGuardBlocks) != 1 || cands[0].V7ScanGuardBlocks[0].Actual != "zone_pos 31.8%" {

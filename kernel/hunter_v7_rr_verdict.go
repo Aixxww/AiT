@@ -44,7 +44,11 @@ const (
 func isHunterV7RRInfeasibleReason(reason string) bool {
 	return reason == "backend_rr_infeasible" ||
 		reason == hunterV7RRBelowFloorReason ||
-		reason == hunterV7RRUnknownReason
+		reason == hunterV7RRUnknownReason ||
+		// U39: a sub-floor stop demotion is an RR-gate verdict; its
+		// record carries the floor terms (min_stop_floor_applied,
+		// min_sl_move_pct) that explain it.
+		reason == hunterV7StopBelowFloorReason
 }
 
 // hunterV7ReferencePriceWithSource returns the reference price used by backend
@@ -228,9 +232,16 @@ func hunterV7BackendCappedRREval(coin CandidateCoin, geometry HunterV7ExecutionG
 		return res
 	}
 
+	// U39: the RR verdict is computed on the candidate's RAW stop
+	// distance. The former floor fiction (pretending the executor would
+	// widen a sub-floor stop to minSL + repair buffer and scoring RR on
+	// that imaginary stop) is removed together with the executor repair
+	// itself: a sub-floor stop now demotes the candidate at admission
+	// (stop_below_floor) and the executor rejects it. The persisted
+	// min_stop_floor_applied flag keeps its literal meaning — the raw
+	// stop was below the floor — but no longer alters the math.
 	effectiveRiskPct := riskPct
 	if effectiveRiskPct < res.minSL {
-		effectiveRiskPct = res.minSL + hunterV7BackendStopRepairBuffer
 		res.minStopFloorApplied = true
 	}
 	res.effectiveRiskPct = effectiveRiskPct
@@ -329,7 +340,9 @@ func buildHunterV7RRVerdictRecord(coin CandidateCoin, geometry HunterV7Execution
 		EffectiveRiskPct:    res.effectiveRiskPct,
 		MinSLMovePct:        res.minSL,
 		MinStopFloorApplied: res.minStopFloorApplied,
-		StopRepairBufferPct: hunterV7BackendStopRepairBuffer,
+		// U39: no repair buffer exists anymore; the column is retained
+		// for historical rows and now always persists 0.
+		StopRepairBufferPct: 0,
 
 		TargetRewardsJSON:      store.ToJSON(targets),
 		MaxTPMovePct:           res.maxTP,

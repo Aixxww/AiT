@@ -1,17 +1,18 @@
 package trader
 
 import (
-	"math"
 	"testing"
 
 	"github.com/Aixxww/AiT/kernel"
 	"github.com/Aixxww/AiT/store"
 )
 
-// U22 (executor): repairHunterV7RiskReward compares and repairs against
-// the fee-net RR under the strategy's effective OD-2 cost — the same
-// resolution the outcome tracker uses (EffectiveV7OutcomeTags over
+// U22 (executor) + U39: the executor's RR floor is evaluated fee-net
+// under the strategy's effective OD-2 cost — the same resolution the
+// outcome tracker uses (EffectiveV7OutcomeTags over
 // CoinSource.Hunter.V7OutcomeTags; unset -> DefaultV7FeeNetCostPct).
+// U39 changed the consequence of a shortfall: the take-profit is never
+// extended to make the floor pass; validateOpenDecision rejects.
 
 func u22Trader(t *testing.T, tags *store.V7OutcomeTagConfig) *AutoTrader {
 	t.Helper()
@@ -26,55 +27,56 @@ func u22Trader(t *testing.T, tags *store.V7OutcomeTagConfig) *AutoTrader {
 
 func u22Decision(stop, tp float64) *kernel.Decision {
 	return &kernel.Decision{
-		Symbol:         "U22USDT",
-		Action:         "open_long",
-		StopLoss:       stop,
-		TakeProfit:     tp,
-		HunterV7MinRR:  1.2, // the candidate's own floor stamp
-		HunterV7MaxTPPct: 10, // non-binding TP cap for the repair
+		Symbol:           "U22USDT",
+		Action:           "open_long",
+		Price:            100,
+		Leverage:         5,
+		PositionSizeUSD:  30,
+		Confidence:       80,
+		StopLoss:         stop,
+		TakeProfit:       tp,
+		HunterV7MinRR:    1.2, // the candidate's own floor stamp
+		HunterV7MaxTPPct: 10,
 	}
 }
 
-// Gross RR 1.22 clears the 1.2 floor (pre-U22: no repair); fee-net RR
-// 1.0651 does not, so the TP must be extended to the fee-net-required
-// reward: (1.2 + 0.03) * (risk + fee) + fee with fee = 100 * 0.0015.
-func TestU22RepairRiskRewardFeeNet(t *testing.T) {
+// Gross RR 1.22 clears the 1.2 floor; fee-net RR 1.0651 does not. Pre-U39
+// the executor extended the TP to (1.2 + 0.03) * (risk + fee) + fee;
+// now the decision is rejected and its prices are left untouched.
+func TestU39ValidateRejectsFeeNetRRShortfall(t *testing.T) {
 	at := u22Trader(t, nil) // unset cost -> default 0.0015
 	d := u22Decision(98, 102.44)
-	if !at.repairHunterV7RiskReward(d, 100, "long") {
-		t.Fatalf("expected fee-net repair to trigger (gross 1.22 pass, fee-net 1.0651 fail)")
+	if err := at.validateOpenDecision(d, 100, "long"); err == nil {
+		t.Fatalf("fee-net RR 1.0651 below the 1.2 floor must reject (gross 1.22 would pass)")
 	}
-	wantTP := 100 + (1.23*(2.0+0.15) + 0.15)
-	if math.Abs(d.TakeProfit-wantTP) > 1e-9 {
-		t.Fatalf("repaired take_profit = %.12f, want %.12f", d.TakeProfit, wantTP)
+	at.repairHunterV7OpenDecision(d, 100, "long")
+	if d.TakeProfit != 102.44 || d.StopLoss != 98 {
+		t.Fatalf("rejected geometry must not be repaired: tp=%v stop=%v", d.TakeProfit, d.StopLoss)
 	}
 }
 
-// A geometry clearing the floor fee-net is left untouched.
-func TestU22RepairRiskRewardFeeNetPassLeavesDecision(t *testing.T) {
+// A geometry clearing the floor fee-net validates and is left untouched.
+func TestU39ValidateFeeNetPassLeavesDecision(t *testing.T) {
 	at := u22Trader(t, nil)
 	d := u22Decision(98, 103.5) // fee-net (3.5-0.15)/(2+0.15) = 1.558 >= 1.2
-	if at.repairHunterV7RiskReward(d, 100, "long") {
-		t.Fatalf("fee-net-passing decision must not be repaired")
+	if err := at.validateOpenDecision(d, 100, "long"); err != nil {
+		t.Fatalf("fee-net-passing decision must validate: %v", err)
 	}
-	if d.TakeProfit != 103.5 {
-		t.Fatalf("take_profit changed to %v", d.TakeProfit)
+	at.repairHunterV7OpenDecision(d, 100, "long")
+	if d.TakeProfit != 103.5 || d.StopLoss != 98 {
+		t.Fatalf("passing geometry must not be repaired: tp=%v stop=%v", d.TakeProfit, d.StopLoss)
 	}
 }
 
 // A configured (non-default) cost is honored: at cost 0.003 the fee is
-// 0.30 and the required reward grows accordingly.
-func TestU22RepairRiskRewardCustomCost(t *testing.T) {
+// 0.30 and the same prices that failed at the default cost fail harder.
+func TestU39ValidateFeeNetCustomCost(t *testing.T) {
 	at := u22Trader(t, &store.V7OutcomeTagConfig{FeeNetCostPct: 0.003})
 	if got := at.hunterV7FeeNetCostPct(); got != 0.003 {
 		t.Fatalf("resolved cost = %v, want 0.003", got)
 	}
-	d := u22Decision(98, 102.44)
-	if !at.repairHunterV7RiskReward(d, 100, "long") {
-		t.Fatalf("expected repair at custom cost")
-	}
-	wantTP := 100 + (1.23*(2.0+0.30) + 0.30)
-	if math.Abs(d.TakeProfit-wantTP) > 1e-9 {
-		t.Fatalf("repaired take_profit = %.12f, want %.12f", d.TakeProfit, wantTP)
+	d := u22Decision(98, 102.44) // fee-net (2.44-0.30)/(2+0.30) = 0.930 < 1.2
+	if err := at.validateOpenDecision(d, 100, "long"); err == nil {
+		t.Fatalf("fee-net RR 0.930 at custom cost 0.003 must reject")
 	}
 }

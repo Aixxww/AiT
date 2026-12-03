@@ -46,16 +46,16 @@ type V7PromptPayload struct {
 	// candidate, in R of the planned stop, derived from the strategy's
 	// effective protector config (see hunter_v7_first_exit.go). Stamped
 	// by the engine, not by buildHunterV7PromptPayload.
-	FirstExitR          float64 `json:"first_exit_r,omitempty"`
-	FirstExitRule       string  `json:"first_exit_rule,omitempty"`
-	FirstExitWindowMin  float64 `json:"first_exit_window_min,omitempty"`
+	FirstExitR         float64 `json:"first_exit_r,omitempty"`
+	FirstExitRule      string  `json:"first_exit_rule,omitempty"`
+	FirstExitWindowMin float64 `json:"first_exit_window_min,omitempty"`
 	// SwingHigh / SwingLow / TPLevelCap (U27): recent swing extremes and
 	// the failed-swing take-profit level cap for extension-tagged
 	// candidates. Stamped by the engine (hunterV7ApplyExtensionLevels via
 	// the payload stamp), not by buildHunterV7PromptPayload.
-	SwingHigh           float64 `json:"swing_high,omitempty"`
-	SwingLow            float64 `json:"swing_low,omitempty"`
-	TPLevelCap          float64 `json:"tp_level_cap,omitempty"`
+	SwingHigh  float64 `json:"swing_high,omitempty"`
+	SwingLow   float64 `json:"swing_low,omitempty"`
+	TPLevelCap float64 `json:"tp_level_cap,omitempty"`
 	// CellN / CellWinRatePct / CellAvgFeeNetR (U28): the candidate cell's
 	// recorded fee-net track record (base rate), stamped from the
 	// injected cell-stats provider. Absent = cell unproven.
@@ -73,10 +73,10 @@ type V7PromptPayload struct {
 	// ATR_1h percent), so the adjudicator can tell a routine squeeze ignition
 	// from a blow-off in volatility units. Present only when ATR is known.
 	Extension60mATRRatio *float64 `json:"extension_60m_atr_ratio,omitempty"`
-	FamilyAvgFeeNetR *float64 `json:"family_avg_fee_net_r,omitempty"`
-	TP0DistancePct float64  `json:"tp0_distance_pct,omitempty"`
-	MoveStopToBreakeven bool    `json:"move_stop_to_breakeven,omitempty"`
-	PositionSizeHint    string  `json:"position_size_hint,omitempty"`
+	FamilyAvgFeeNetR     *float64 `json:"family_avg_fee_net_r,omitempty"`
+	TP0DistancePct       float64  `json:"tp0_distance_pct,omitempty"`
+	MoveStopToBreakeven  bool     `json:"move_stop_to_breakeven,omitempty"`
+	PositionSizeHint     string   `json:"position_size_hint,omitempty"`
 	// ExecutionContract is the machine-derived permission envelope.  It keeps
 	// entry and protection authority with the backend rather than asking the
 	// LLM to reconstruct it from prose examples in the doctrine.

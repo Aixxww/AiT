@@ -45,15 +45,15 @@ const (
 var abSymbols = []string{"BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT"}
 
 type abMetrics struct {
-	trades      int
-	wins        int
-	grossWin    float64
-	grossLoss   float64
-	totalPnL    float64
-	maxDD       float64
-	totalBars   int
-	hardLosses  int
-	givebacks   int
+	trades     int
+	wins       int
+	grossWin   float64
+	grossLoss  float64
+	totalPnL   float64
+	maxDD      float64
+	totalBars  int
+	hardLosses int
+	givebacks  int
 }
 
 func (m *abMetrics) record(pnl float64, bars int, action protectionAction) {
@@ -255,31 +255,31 @@ func TestProtectorAB(t *testing.T) {
 				}
 
 				// Planned stop (exchange stop order): if touched, the whole
-			// remainder exits there. Checked before the software protector,
-			// mirroring real precedence on non-gap bars. (On gap bars through
-			// both levels the fill order is approximate — noted limitation.)
-			// Planned stop (exchange stop order): active until the first partial
-			// close replaces it with the breakeven stop (mirrors
-			// rebuildProtectionStops cancelling prior stop orders).
-			plannedTouched := remaining >= qty && ((side == "long" && markPrice <= plannedStop) ||
-				(side == "short" && markPrice >= plannedStop))
-			if plannedTouched {
-				fill := plannedStop
-				if side == "long" {
-					fill = plannedStop * (1 - abSlippageBps/10000)
-				} else {
-					fill = plannedStop * (1 + abSlippageBps/10000)
+				// remainder exits there. Checked before the software protector,
+				// mirroring real precedence on non-gap bars. (On gap bars through
+				// both levels the fill order is approximate — noted limitation.)
+				// Planned stop (exchange stop order): active until the first partial
+				// close replaces it with the breakeven stop (mirrors
+				// rebuildProtectionStops cancelling prior stop orders).
+				plannedTouched := remaining >= qty && ((side == "long" && markPrice <= plannedStop) ||
+					(side == "short" && markPrice >= plannedStop))
+				if plannedTouched {
+					fill := plannedStop
+					if side == "long" {
+						fill = plannedStop * (1 - abSlippageBps/10000)
+					} else {
+						fill = plannedStop * (1 + abSlippageBps/10000)
+					}
+					pnlPct := calculateLeveragedPnLPct(side, entryPrice, fill, abLeverage)
+					realized += remaining * entryPrice * pnlPct / 100 / float64(abLeverage)
+					realized -= remaining * fill * abFeeBps / 10000
+					remaining = 0
+					lastAction = protectionHardLossClose // exited via stop
+					posOpen = false
+					break
 				}
-				pnlPct := calculateLeveragedPnLPct(side, entryPrice, fill, abLeverage)
-				realized += remaining * entryPrice * pnlPct / 100 / float64(abLeverage)
-				realized -= remaining * fill * abFeeBps / 10000
-				remaining = 0
-				lastAction = protectionHardLossClose // exited via stop
-				posOpen = false
-				break
-			}
 
-			// Resting breakeven stop: after any partial close the real system
+				// Resting breakeven stop: after any partial close the real system
 				// rebuilds the stop at breakeven (+buffer). If touched, the
 				// remainder exits there (as on exchange). Applies to both
 				// variants; only the giveback buffer differs (P0-3).

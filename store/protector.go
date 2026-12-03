@@ -108,6 +108,17 @@ type ProtectorConfig struct {
 	GivebackCloseRatio          float64 `json:"giveback_close_ratio,omitempty"`
 	BreakevenBufferFrac         float64 `json:"breakeven_buffer_frac,omitempty"`
 	GivebackBreakevenBufferFrac float64 `json:"giveback_breakeven_buffer_frac,omitempty"`
+	// GivebackShadowDisabled turns off the U37 giveback shadow evaluation
+	// (candidate R-based giveback rules evaluated on live positions,
+	// log-only, never executed). Default (false) = shadow on.
+	GivebackShadowDisabled bool `json:"giveback_shadow_disabled,omitempty"`
+	// RLadderEnabled switches hunter-v7 position protection to the U43
+	// R-ladder mode (TP0 +0.75R/35%, TP1 min(1.25R, structural)/45%,
+	// TP2 +2.0R, ratcheted stop with peak giveback floors; the ladder
+	// owns the resting stop). Default (false) = the legacy protector,
+	// byte-for-byte unchanged. Positions without a planned stop keep
+	// the legacy path even when this is on.
+	RLadderEnabled bool `json:"r_ladder_enabled,omitempty"`
 	// MinCloseNotional (USDT) applies when RiskControl.MinPositionSize is 0.
 	MinCloseNotional float64 `json:"min_close_notional,omitempty"`
 

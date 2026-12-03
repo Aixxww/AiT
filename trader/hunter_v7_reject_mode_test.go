@@ -9,7 +9,10 @@ import (
 
 // F02 / F05 / F25: under RiskControl.GeometryRepair = "reject" the Hunter v7
 // open path never rewrites the LLM's price, stop or take-profit; misses are
-// rejected. "repair" (and empty) keep the historical behaviour.
+// rejected. U39: the geometry-mutation chain is deleted in EVERY mode —
+// "repair" (and empty) now keep only the entry-price refresh, so the
+// stop/TP outcomes below are identical across modes; the mode switch
+// still governs the entry contract and the price refresh.
 
 func rejectModeTrader(mode string) *AutoTrader {
 	at := testRiskAutoTrader()
@@ -90,13 +93,20 @@ func TestRejectModeStopAndRRNotRepaired(t *testing.T) {
 	}
 }
 
-func TestRepairModeUnchanged(t *testing.T) {
+// U39: the historical repair chain (tightening a 2.8% stop to
+// min+0.10, extending TP to pass RR) is deleted. In repair mode with
+// the price already at the execution price, the preflight changes
+// nothing and the decision stands or falls on its own geometry.
+func TestRepairModeNoLongerMutatesGeometry(t *testing.T) {
 	at := rejectModeTrader("")
 	d := rmDecision(100, 97.2, 106)
-	if !at.repairHunterV7OpenDecision(d, 100, "long") {
-		t.Fatalf("empty geometry_repair must keep the historical repair chain")
+	if at.repairHunterV7OpenDecision(d, 100, "long") {
+		t.Fatalf("U39: preflight must not mutate a decision whose price needs no refresh")
 	}
-	if d.StopLoss == 97.2 {
-		t.Fatalf("historical behaviour tightens a 2.8%% stop to min+0.10; got unchanged")
+	if d.StopLoss != 97.2 || d.TakeProfit != 106 {
+		t.Fatalf("geometry mutated: stop=%v tp=%v, want unchanged 97.2/106", d.StopLoss, d.TakeProfit)
+	}
+	if err := at.validateOpenDecision(d, 100, "long"); err != nil {
+		t.Fatalf("the unmutated 2.8%%-stop decision should validate on its own merits, got: %v", err)
 	}
 }

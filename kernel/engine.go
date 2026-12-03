@@ -112,51 +112,52 @@ type CandidateCoin struct {
 	// block the candidate. It is never set on a live candidate.
 	v7AssumeConfirmationsPass bool
 	V7DataFreshness           local.V7DataFreshness       `json:"-"`
-	V7Readiness               *local.V7ExecutionReadiness                   `json:"-"`
-	V7ExecutionContext        *local.V7ExecutionContext                     `json:"-"`
+	V7Readiness               *local.V7ExecutionReadiness `json:"-"`
+	V7ExecutionContext        *local.V7ExecutionContext   `json:"-"`
 	// V7ConfirmTimeframes (U5/M2b) holds strictly closed-bar 5m/15m summaries
 	// used by confirmation evaluation (scoring -> live -> guard write-back).
-	V7ConfirmTimeframes       map[string]local.V7ExecutionTimeframeSummary  `json:"-"`
-	V7TP0Price                float64                     `json:"-"`
-	V7TP0RR                   float64                     `json:"-"`
-	V7TP0TimeWindow           string                      `json:"-"`
-	V7TP0Method               string                      `json:"-"`
-	V7TP1Price                float64                     `json:"-"`
-	V7TP1RR                   float64                     `json:"-"`
-	V7TP1TimeWindow           string                      `json:"-"`
-	V7TP1Method               string                      `json:"-"`
-	V7TP2Price                float64                     `json:"-"`
-	V7TP2RR                   float64                     `json:"-"`
-	V7TP2TimeWindow           string                      `json:"-"`
-	V7TP2Method               string                      `json:"-"`
-	V7TPPlan                  *local.V7TakeProfitPlan     `json:"-"`
-	V7VWAP15m                 float64                     `json:"-"`
-	V7ExecutionTier           string                        `json:"-"`
-	V7TierReason              string                        `json:"-"`
+	V7ConfirmTimeframes map[string]local.V7ExecutionTimeframeSummary `json:"-"`
+	V7TP0Price          float64                                      `json:"-"`
+	V7TP0RR             float64                                      `json:"-"`
+	V7TP0TimeWindow     string                                       `json:"-"`
+	V7TP0Method         string                                       `json:"-"`
+	V7TP1Price          float64                                      `json:"-"`
+	V7TP1RR             float64                                      `json:"-"`
+	V7TP1TimeWindow     string                                       `json:"-"`
+	V7TP1Method         string                                       `json:"-"`
+	V7TP2Price          float64                                      `json:"-"`
+	V7TP2RR             float64                                      `json:"-"`
+	V7TP2TimeWindow     string                                       `json:"-"`
+	V7TP2Method         string                                       `json:"-"`
+	V7TPPlan            *local.V7TakeProfitPlan                      `json:"-"`
+	V7VWAP15m           float64                                      `json:"-"`
+	V7ExecutionTier     string                                       `json:"-"`
+	V7TierReason        string                                       `json:"-"`
 	// V7RRVerdict carries the structured backend-RR computation terms when
-	// V7TierReason is backend_rr_infeasible, rr_below_floor, or rr_unknown.
-	// Nil otherwise. Observability only: never read by gates or prompts.
-	V7RRVerdict               *store.HunterV7RRVerdictRecord `json:"-"`
+	// V7TierReason is backend_rr_infeasible, rr_below_floor, rr_unknown,
+	// or stop_below_floor (U39). Nil otherwise. Observability only: never
+	// read by gates or prompts.
+	V7RRVerdict *store.HunterV7RRVerdictRecord `json:"-"`
 	// V7RegimeVetoVerdict carries the structured U13 counter-trend market-open
 	// veto record (stage + reason) when a candidate is open-reviewable
 	// (EXECUTABLE/REVIEWABLE), non-stamped, and marked regime_against_direction.
 	// Nil for all non-counter-trend or WATCH/REJECTED/stamped candidates.
-	V7RegimeVetoVerdict       *store.HunterV7RegimeVetoRecord `json:"-"`
+	V7RegimeVetoVerdict *store.HunterV7RegimeVetoRecord `json:"-"`
 	// V7ScanGuardBlocks carries advisory U14 scan-time-determined execution
 	// guard failures for open-reviewable candidates so the LLM payload marks
 	// them non-executable-now without altering tier, verdict, or execution guards.
-	V7ScanGuardBlocks         []HunterV7ExecutionGuardBlock `json:"-"`
-	v7ScanGuardsEvaluated     bool
+	V7ScanGuardBlocks     []HunterV7ExecutionGuardBlock `json:"-"`
+	v7ScanGuardsEvaluated bool
 	// V7LivePriceTiming carries U15 structured live-price timing geometry
 	// (ATR15m distance to zone edges, live RR, trigger drift, confirm-bar
 	// close deviation) computed at scan time and refreshed at prompt build.
-	V7LivePriceTiming         *HunterV7LivePriceTiming `json:"-"`
+	V7LivePriceTiming *HunterV7LivePriceTiming `json:"-"`
 	// V7AssembledTier / V7AssembledReason keep the assembly verdict after
 	// FinalizeHunterV7Tiers has replaced V7ExecutionTier / V7TierReason with
 	// the prompt-final verdict (#86). Empty until finalization; read only
 	// for records and the assembled vs final comparison, never by gates.
-	V7AssembledTier   string  `json:"-"`
-	V7AssembledReason string  `json:"-"`
+	V7AssembledTier   string `json:"-"`
+	V7AssembledReason string `json:"-"`
 	// V7SwingHigh / V7SwingLow (U27) are the recent swing extremes across
 	// the candidate's confirmation timeframe summaries (max RecentHigh3 /
 	// min RecentLow3), computed at prompt build when the timeframe facts
@@ -176,7 +177,7 @@ type CandidateCoin struct {
 	// verdict, stamped at prompt build from the injected provider. It
 	// drives the prompt-final tier demotion and renders into the payload.
 	V7FamilyImpairment *HunterV7FamilyImpairment `json:"-"`
-	V7Stack      string  `json:"-"` // "" native, local.V7StackT2 for Task-2 signals
+	V7Stack            string                    `json:"-"` // "" native, local.V7StackT2 for Task-2 signals
 	// V7GenericFallback (U18b) marks candidates emitted by the router's
 	// generic directional-mover fallback classifier. It drives the
 	// REVIEWABLE tier clamp and the U15 prompt-sort demotion.
@@ -200,7 +201,7 @@ type CandidateCoin struct {
 	// V7DriftReference are stamped only when the class profile differs from
 	// the strategy drift contract; V7ConditionalEntry marks a candidate that
 	// is reviewable only as a pending entry on the trigger cross.
-	V7TriggerPrice       float64  `json:"-"`
+	V7TriggerPrice float64 `json:"-"`
 	// V7ATR15mPct carries the producer's ATR14(15m) as percent of price when
 	// set (e.g. T2 signals); native signals carry it in V7ExecutionContext.
 	V7ATR15mPct float64 `json:"-"`
@@ -213,9 +214,9 @@ type CandidateCoin struct {
 	V7ConditionalEntry      bool     `json:"-"`
 	V7ConditionalSource     string   `json:"-"`
 	V7ExpectedR             *float64 `json:"-"`
-	V7ExpectedRLower     *float64 `json:"-"`
-	V7CalibrationVersion string   `json:"-"`
-	V7QuoteVolume24h     float64  `json:"-"` // 24h quote volume for adaptive OI threshold
+	V7ExpectedRLower        *float64 `json:"-"`
+	V7CalibrationVersion    string   `json:"-"`
+	V7QuoteVolume24h        float64  `json:"-"` // 24h quote volume for adaptive OI threshold
 
 	// IndicatorHub unified engine signal (set when using SnapshotEngine)
 	TradeSignal interface{} `json:"-"` // *engine.TradeSignal when using SnapshotEngine
@@ -360,11 +361,17 @@ type Decision struct {
 	Reasoning                string  `json:"reasoning"`
 	BlockedReasonCode        string  `json:"blocked_reason_code,omitempty"`          // Structured wait reason enum (hunter_v7)
 	SelectedHunterV7SignalID string  `json:"selected_hunter_v7_signal_id,omitempty"` // Exact Hunter v7 signal selected for open.
-	SelectedHunterV7Tier     string  `json:"selected_hunter_v7_tier,omitempty"`
-	SelectedHunterV7Setup    string  `json:"selected_hunter_v7_setup,omitempty"`
-	BlockedSignalSymbol      string  `json:"blocked_signal_symbol,omitempty"`
-	EffectiveRRAfterCap      float64 `json:"effective_rr_after_cap,omitempty"`
-	SignalAgeMs              int64   `json:"signal_age_ms,omitempty"`
+	// HunterV7Verdict / HunterV7VerdictReason (U51) record the
+	// bounded-contract adjudication that produced this decision
+	// (APPROVE / DOWNGRADE + the model's reason code). Empty on
+	// legacy-grammar decisions.
+	HunterV7Verdict       string  `json:"hunter_v7_verdict,omitempty"`
+	HunterV7VerdictReason string  `json:"hunter_v7_verdict_reason,omitempty"`
+	SelectedHunterV7Tier  string  `json:"selected_hunter_v7_tier,omitempty"`
+	SelectedHunterV7Setup string  `json:"selected_hunter_v7_setup,omitempty"`
+	BlockedSignalSymbol   string  `json:"blocked_signal_symbol,omitempty"`
+	EffectiveRRAfterCap   float64 `json:"effective_rr_after_cap,omitempty"`
+	SignalAgeMs           int64   `json:"signal_age_ms,omitempty"`
 	// WhyThisCouldFail (#111 S3) is the model's one-sentence failure case for
 	// an open. Fail-soft: an unusable value decodes to "" and is stored as
 	// NULL (see decision_why_this_could_fail.go).
@@ -542,21 +549,22 @@ type OIDeltaData struct {
 
 // StrategyEngine strategy execution engine
 type StrategyEngine struct {
-	config           *store.StrategyConfig
-	aitosClient      aitos.DataProvider
-	squareClient     *square.Client              // nil when square_heat not configured
-	marketEnv        *market.MarketEnvironment   // cached market regime classification (ADX-based)
-	snapshotEngine   *SnapshotEngine             // nil = use legacy coin sources
-	v7SignalRecorder     local.V7SignalRecorder      // optional callback for funnel attribution
-	v7RRVerdictRecorder  HunterV7RRVerdictRecorder   // optional callback for infeasible-RR verdict diagnostics
-	v7CellStatsProvider  HunterV7CellStatsProvider   // optional U28 cell base-rate provider for the LLM payload
+	config                     *store.StrategyConfig
+	aitosClient                aitos.DataProvider
+	squareClient               *square.Client                   // nil when square_heat not configured
+	marketEnv                  *market.MarketEnvironment        // cached market regime classification (ADX-based)
+	snapshotEngine             *SnapshotEngine                  // nil = use legacy coin sources
+	v7SignalRecorder           local.V7SignalRecorder           // optional callback for funnel attribution
+	v7RRVerdictRecorder        HunterV7RRVerdictRecorder        // optional callback for infeasible-RR verdict diagnostics
+	v7CellStatsProvider        HunterV7CellStatsProvider        // optional U28 cell base-rate provider for the LLM payload
 	v7FamilyImpairmentProvider HunterV7FamilyImpairmentProvider // optional U34 family impairment provider (tier demotion)
-	v7RegimeVetoRecorder HunterV7RegimeVetoRecorder  // optional callback for U13 counter-trend market-open veto diagnostics
-	v7ExpectedR      hunterV7ERState             // U7 shadow E[R] calibration (nil = none)
-	v7CycleCounter   int                         // incremented each scoring call for recorder
-	v7CycleNumberProvider func() int              // U30: authoritative decision-cycle source (trader-owned, DB-seeded); wins over v7CycleCounter for record stamps
-	v7WatchState     *local.V7SignalStateManager // cross-cycle watch upgrade tracker
-	v7T2Store        *local.V7T2EventStore       // cross-cycle Task-2 trigger memory (isolated)
+	v7GeometryShadowProvider   HunterV7GeometryShadowProvider   // optional U46 geometry+EV shadow telemetry (observes only)
+	v7RegimeVetoRecorder       HunterV7RegimeVetoRecorder       // optional callback for U13 counter-trend market-open veto diagnostics
+	v7ExpectedR                hunterV7ERState                  // U7 shadow E[R] calibration (nil = none)
+	v7CycleCounter             int                              // incremented each scoring call for recorder
+	v7CycleNumberProvider      func() int                       // U30: authoritative decision-cycle source (trader-owned, DB-seeded); wins over v7CycleCounter for record stamps
+	v7WatchState               *local.V7SignalStateManager      // cross-cycle watch upgrade tracker
+	v7T2Store                  *local.V7T2EventStore            // cross-cycle Task-2 trigger memory (isolated)
 }
 
 // NewStrategyEngine creates strategy execution engine.
@@ -771,6 +779,16 @@ func (e *StrategyEngine) scoreFromSnapshot(snap *datafetch.Snapshot) ([]Candidat
 	case "hunter_v7":
 		v7cfg := e.hunterV7RouterConfig() // #95: one resolver-backed build
 		v7Result := local.ScoreHunterV7Detailed(snap, v7cfg)
+		// U49 shadow telemetry: log the signals router v2 would
+		// have demoted, while legacy routing still governs.
+		if v7cfg.EffectiveRouterV2Mode() == local.RouterV2ModeShadow {
+			for _, sig := range v7Result.Signals {
+				if sig.RouterV2Stretched {
+					logger.Infof("🧪 [U49-SHADOW] %s %s would demote to COND_PULLBACK (%s) room=%s",
+						sig.Symbol, sig.SetupType, strings.Join(sig.RouterV2Reasons, ","), routerV2RoomText(sig))
+				}
+			}
+		}
 		signals := v7Result.Signals
 		candidates = e.hunterV7SignalsToCandidateCoins(signals, coinSource.HunterDirection)
 		// Record raw v7 signals for funnel attribution if recorder is set
@@ -810,7 +828,7 @@ func (e *StrategyEngine) scoreFromSnapshot(snap *datafetch.Snapshot) ([]Candidat
 // hunterV7SignalsToCandidateCoins converts Hunter v7 structured signals into
 // CandidateCoin while preserving the rich signal context for the AI prompt.
 func (e *StrategyEngine) hunterV7SignalsToCandidateCoins(signals []local.V7SignalOutput, direction string) []CandidateCoin {
-	cands := AssembleHunterV7CandidateCoins(signals, direction, e.hunterV7ExecutionGeometry())
+	cands := assembleHunterV7CandidateCoinsMode(signals, direction, e.hunterV7ExecutionGeometry(), e.routerV2Unified())
 	now := time.Now().UTC()
 	e.recordV7RRVerdicts(cands, HunterV7RRVerdictStageAssembly, e.v7RecordCycle(e.v7CycleCounter), now)
 	e.recordV7RegimeVetoVerdicts(cands, store.V7RegimeVetoStageAssembly, e.v7RecordCycle(e.v7CycleCounter), now)
@@ -825,6 +843,12 @@ func (e *StrategyEngine) hunterV7SignalsToCandidateCoins(signals []local.V7Signa
 // exported so offline tooling (cmd/hunter_v7_validate) sees exactly what the
 // live engine would build instead of maintaining a hand copy (U5.3).
 func AssembleHunterV7CandidateCoins(signals []local.V7SignalOutput, direction string, geometry HunterV7ExecutionGeometry) []CandidateCoin {
+	return assembleHunterV7CandidateCoinsMode(signals, direction, geometry, false)
+}
+
+// assembleHunterV7CandidateCoinsMode: unified=true (U49 router v2
+// enforce) tiers Task-2 candidates by the native rules.
+func assembleHunterV7CandidateCoinsMode(signals []local.V7SignalOutput, direction string, geometry HunterV7ExecutionGeometry, unified bool) []CandidateCoin {
 	var candidates []CandidateCoin
 	for _, sig := range signals {
 		if sig.Direction == "" {
@@ -909,7 +933,7 @@ func AssembleHunterV7CandidateCoins(signals []local.V7SignalOutput, direction st
 		hunterV7StampCandidateRisk(&cc, geometry)
 		assemblyGeom := geometry
 		assemblyGeom.allowAssemblyReboundPromotion = true
-		cc.V7ExecutionTier, cc.V7TierReason = classifyHunterV7CandidateTierWithGeometry(cc, assemblyGeom)
+		cc.V7ExecutionTier, cc.V7TierReason = classifyHunterV7CandidateTierWithGeometryMode(cc, assemblyGeom, unified)
 		if isHunterV7RRInfeasibleReason(cc.V7TierReason) {
 			rec := buildHunterV7RRVerdictRecord(cc, geometry, cc.V7TierReason, HunterV7RRVerdictStageAssembly, 0, time.Time{})
 			cc.V7RRVerdict = &rec
@@ -1041,11 +1065,13 @@ func HunterV7EffectiveExecutionGeometry(maxTPMovePct, minSLMovePct, maxDriftPct,
 	if geometry.MinRR <= 0 {
 		geometry.MinRR = store.DefaultMinRiskRewardRatio // #77: unset only
 	}
-	minFeasibleTPPct := (geometry.MinSLMovePct + geometry.MaxDriftPct) * geometry.MinRR
-	minFeasibleTPPct += 0.25
-	if geometry.MaxTPMovePct < minFeasibleTPPct {
-		geometry.MaxTPMovePct = minFeasibleTPPct
-	}
+	// U39: the former "feasibility raise" (lifting MaxTPMovePct to
+	// (MinSL+MaxDrift)*MinRR + 0.25 whenever the configured cap made the
+	// RR floor unreachable) is removed. Raising the cap so the floor
+	// passes is the assembly-side twin of the executor's TP
+	// extrapolation: it manufactures paper RR. The cap now stays exactly
+	// as configured; a candidate whose capped reward cannot meet the
+	// floor is rejected/demoted honestly instead.
 	return geometry
 }
 
@@ -1058,8 +1084,16 @@ const hunterV7T2MaxTier = "REVIEWABLE"
 // OD-11 T2 cap (EXECUTABLE -> REVIEWABLE), then the U6a class admission cap:
 // a shadow_only class never rises above WATCH.
 func classifyHunterV7CandidateTierWithGeometry(coin CandidateCoin, geometry HunterV7ExecutionGeometry) (string, string) {
-	tier, reason := classifyHunterV7CandidateTierRules(coin, geometry)
-	if coin.V7Stack == local.V7StackT2 && tier == "EXECUTABLE" {
+	return classifyHunterV7CandidateTierWithGeometryMode(coin, geometry, false)
+}
+
+// classifyHunterV7CandidateTierWithGeometryMode is the U49-aware
+// form: with unified=true (router v2 enforce), Task-2 candidates
+// are tiered by the native rules — no T2 tier rule, no
+// confirmation-wait exemption, no T2 EXECUTABLE cap.
+func classifyHunterV7CandidateTierWithGeometryMode(coin CandidateCoin, geometry HunterV7ExecutionGeometry, unified bool) (string, string) {
+	tier, reason := classifyHunterV7CandidateTierRulesMode(coin, geometry, unified)
+	if !unified && coin.V7Stack == local.V7StackT2 && tier == "EXECUTABLE" {
 		tier, reason = hunterV7T2MaxTier, "t2_tier_cap_reviewable"
 	}
 	// U18b: the generic fallback classifier's tier ceiling is REVIEWABLE.
@@ -1097,11 +1131,17 @@ func classifyHunterV7CandidateTierWithGeometry(coin CandidateCoin, geometry Hunt
 				rrCoin.V7RRReferencePrice = trig
 			}
 		}
-		rr, floor, ok := hunterV7BackendCappedRR(rrCoin, geometry)
-		if !ok {
+		res := hunterV7BackendCappedRREval(rrCoin, geometry, false)
+		if !res.ok {
 			return "WATCH", hunterV7RRUnknownReason
 		}
-		if rr < floor {
+		// U39: a raw stop below the executor's minimum can no longer be
+		// repaired wider at execution, so the candidate is infeasible as
+		// drawn — demote on that fact before its (inflated) RR is read.
+		if res.minStopFloorApplied {
+			return "WATCH", hunterV7StopBelowFloorReason
+		}
+		if res.rr < res.minRR {
 			return "WATCH", hunterV7RRBelowFloorReason
 		}
 	}
@@ -1124,8 +1164,16 @@ func hunterV7TakerDataMissing(coin CandidateCoin) bool {
 //     (its verdict with missing data assumed passing is EXECUTABLE or
 //     REVIEWABLE) is REVIEWABLE: the demotion target, at best.
 func classifyHunterV7CandidateTierRules(coin CandidateCoin, geometry HunterV7ExecutionGeometry) (string, string) {
+	return classifyHunterV7CandidateTierRulesMode(coin, geometry, false)
+}
+
+// classifyHunterV7CandidateTierRulesMode: with unified=true (U49
+// router v2 enforce) the Task-2 exemptions below are skipped —
+// T2 candidates take the required-confirmation wait and the
+// native tier rules like every other candidate.
+func classifyHunterV7CandidateTierRulesMode(coin CandidateCoin, geometry HunterV7ExecutionGeometry, unified bool) (string, string) {
 	coin.v7AssumeMissingDataPasses = false
-	tier, reason := hunterV7TierRulesEval(coin, geometry)
+	tier, reason := hunterV7TierRulesEvalMode(coin, geometry, unified)
 	takerMissing := hunterV7TakerDataMissing(coin)
 	liquidityMissing := coin.V7LiquidityScore <= 0
 	if coin.V7SetupType == "" || (!takerMissing && !liquidityMissing) {
@@ -1146,13 +1194,19 @@ func classifyHunterV7CandidateTierRules(coin CandidateCoin, geometry HunterV7Exe
 	}
 	optimistic := coin
 	optimistic.v7AssumeMissingDataPasses = true
-	if ot, _ := hunterV7TierRulesEval(optimistic, geometry); ot == "EXECUTABLE" || ot == "REVIEWABLE" {
+	if ot, _ := hunterV7TierRulesEvalMode(optimistic, geometry, unified); ot == "EXECUTABLE" || ot == "REVIEWABLE" {
 		return "REVIEWABLE", "missing_" + missing + "_data_reviewable_cap"
 	}
 	return tier, reason
 }
 
 func hunterV7TierRulesEval(coin CandidateCoin, geometry HunterV7ExecutionGeometry) (string, string) {
+	return hunterV7TierRulesEvalMode(coin, geometry, false)
+}
+
+// hunterV7TierRulesEvalMode carries the U49 unified flag into the
+// rule chain (see classifyHunterV7CandidateTierRulesMode).
+func hunterV7TierRulesEvalMode(coin CandidateCoin, geometry HunterV7ExecutionGeometry, unified bool) (string, string) {
 	if coin.V7SetupType == "" {
 		return "", ""
 	}
@@ -1196,7 +1250,7 @@ func hunterV7TierRulesEval(coin CandidateCoin, geometry HunterV7ExecutionGeometr
 	// confirmation_missing_*. A T2 required confirmation is the lifecycle
 	// trigger itself (price reaching the entry makes the event TRIGGERED);
 	// it still reaches the LLM as must_confirm through the prompt payload.
-	if coin.V7Stack != local.V7StackT2 {
+	if unified || coin.V7Stack != local.V7StackT2 {
 		if reason := hunterV7RequiredConfirmationWaitReason(coin); reason != "" {
 			if hunterV7AltLadderShortReboundPending(coin, reason) {
 				if ok, condReason := hunterV7AltLadderReboundConditionalPromotion(coin, reason, geometry); ok {
@@ -1282,7 +1336,7 @@ func hunterV7TierRulesEval(coin CandidateCoin, geometry HunterV7ExecutionGeometr
 	// U4/P2c: Task-2 candidates are tiered by their class lifecycle rule,
 	// not by the native setup tier specs, and never fall through to
 	// needs_confirmation.
-	if coin.V7Stack == local.V7StackT2 {
+	if !unified && coin.V7Stack == local.V7StackT2 {
 		return hunterV7T2TierRule(coin, geometry)
 	}
 	if ok, reason := hunterV7ReadinessReviewableReason(coin); ok {
@@ -2659,8 +2713,7 @@ func hunterV7StopDistancePct(coin CandidateCoin) float64 {
 }
 
 const (
-	hunterV7BackendMinStopPct       = 2.0
-	hunterV7BackendStopRepairBuffer = 0.10
+	hunterV7BackendMinStopPct = 2.0
 )
 
 // hunterV7RRBelowFloorReason is the WATCH tier reason of a candidate that a
@@ -2673,6 +2726,13 @@ const hunterV7RRBelowFloorReason = "rr_below_floor"
 // #113 owner decision: fail closed). Kept distinct from rr_below_floor.
 const hunterV7RRUnknownReason = "rr_unknown"
 
+// hunterV7StopBelowFloorReason is the WATCH tier reason of a promoted
+// candidate whose raw stop distance is below the executor's minimum
+// (U39: the executor no longer widens such stops at execution, so the
+// geometry is infeasible as drawn). Kept distinct from rr_below_floor
+// because a sub-floor stop inflates, not deflates, the raw RR.
+const hunterV7StopBelowFloorReason = "stop_below_floor"
+
 func hunterV7BackendCappedRRWaitReason(coin CandidateCoin, geometry HunterV7ExecutionGeometry) string {
 	if rr, floor, ok := hunterV7BackendCappedRR(coin, geometry); ok && rr < floor {
 		return "backend_rr_infeasible"
@@ -2683,9 +2743,10 @@ func hunterV7BackendCappedRRWaitReason(coin CandidateCoin, geometry HunterV7Exec
 // hunterV7BackendCappedRR is the candidate's RR as the backend would execute
 // it, and the floor it must reach. The geometry is the prompt-assembly
 // reference: entry at hunterV7ReferencePrice (V7RRReferencePrice, else the
-// live price, else the entry-zone edge), the stop at the invalidation
-// widened to the minimum stop distance plus the repair buffer, and the best
-// target capped at the TP distance cap. The floor and caps are the
+// live price, else the entry-zone edge), the stop at the candidate's raw
+// invalidation (U39: no widening fiction — a sub-floor stop demotes at
+// admission via stop_below_floor and is rejected by the executor), and
+// the best target capped at the TP distance cap. The floor and caps are the
 // candidate's own values (hunterV7CandidateRisk: the strategy's configured
 // RR floor, or the T2 / class-profile / per-setup value derived from the
 // strategy), i.e. the values the validator receives through the candidate

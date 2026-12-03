@@ -73,6 +73,11 @@ type positionProtectionState struct {
 	// U14 log-once flags.
 	levelsLogged       bool
 	rUnavailableLogged bool
+	// U37: giveback shadow candidates that already fired for this
+	// position (candidate ID -> true). Runtime-only: after a restart a
+	// candidate may fire once more; the audit dedupes by
+	// (symbol, side, opened_at, candidate).
+	givebackShadowFired map[string]bool
 }
 
 // protectionNow is the clock used by the position protector. It is a variable
@@ -904,7 +909,7 @@ func (at *AutoTrader) applyConditionalRegistrationEffectiveSizing(candidate *ker
 		return nil
 	}
 	// 1. Stage-C guard reductions (same helpers as evaluateHunterV7ExecutionGuardAtPrice).
-	applyHunterV7RiskSizingPolicy(candidate, decision)
+	applyHunterV7RiskSizingPolicy(candidate, decision, at.riskV2CapsActive())
 	at.capHunterV7LowLiquidityPosition(decision, candidate)
 
 	// 2. Account-equity position value ratio cap (same derivation as executeOpen*WithRecord).
@@ -1050,6 +1055,22 @@ func decisionDriftReferencePrice(decision *kernel.Decision, fallback float64) fl
 	return fallback
 }
 
+// hunterV7MaxEntryDriftPct is the single source of the entry-drift
+// limit (U41): the per-class drift limit capped by the micro-refresh
+// consistency bound (the U9 rule). The micro-refresh preflight and
+// the conditional chase collar both take this value, so the two
+// gates can never disagree — pre-U41 a confirmation close could pass
+// the 0.35-of-stop chase collar (0.70% at a 2% stop) and then die at
+// the 0.45% drift gate, a dead zone that killed the AKE / H / LIGHT
+// fires at 0.497% / 0.55% / 0.583% past their triggers.
+func (at *AutoTrader) hunterV7MaxEntryDriftPct(decision *kernel.Decision) float64 {
+	maxDrift := at.microPriceConsistencyMaxPct()
+	if cfgDrift := at.decisionMaxEntryPriceDeviationPct(decision); cfgDrift > 0 && cfgDrift < maxDrift {
+		maxDrift = cfgDrift
+	}
+	return maxDrift
+}
+
 // microPriceConsistencyMaxPct is the micro-refresh price consistency bound
 // (U9, was the 0.45 literal).
 func (at *AutoTrader) microPriceConsistencyMaxPct() float64 {
@@ -1070,35 +1091,17 @@ func (at *AutoTrader) maxTakeProfitPriceMovePct() float64 {
 	if at == nil || at.config.StrategyConfig == nil {
 		return 0
 	}
-	riskControl := at.config.StrategyConfig.RiskControl
 	if pct := at.config.StrategyConfig.RiskControl.MaxTakeProfitPriceMovePct; pct > 0 {
-		if at.isHunterV7Strategy() {
-			return at.ensureHunterV7FeasibleTakeProfitCap(pct)
-		}
 		return pct
 	}
 	if at.isHunterV7Strategy() {
-		pct := at.resolved().MaxTakeProfitMovePct // #95 (default 3.0)
-		if riskControl.MinRiskRewardRatio > 0 || riskControl.MinStopLossPriceMovePct > 0 || riskControl.MaxEntryPriceDeviationPct > 0 {
-			pct = at.ensureHunterV7FeasibleTakeProfitCap(pct)
-		}
-		return pct
+		// U39: the resolved cap is used exactly as configured. The
+		// former feasibility raise (lifting the cap until the RR floor
+		// became reachable) is removed — an unreachable floor now
+		// rejects at validation instead of inflating the cap.
+		return at.resolved().MaxTakeProfitMovePct // #95 (default 3.0)
 	}
 	return 0
-}
-
-func (at *AutoTrader) ensureHunterV7FeasibleTakeProfitCap(pct float64) float64 {
-	if at == nil || at.config.StrategyConfig == nil || !at.isHunterV7Strategy() {
-		return pct
-	}
-	riskControl := at.config.StrategyConfig.RiskControl
-	return kernel.HunterV7EffectiveExecutionGeometry(
-		pct,
-		riskControl.MinStopLossPriceMovePct,
-		riskControl.MaxEntryPriceDeviationPct,
-		riskControl.MinRiskRewardRatio,
-		true,
-	).MaxTPMovePct
 }
 
 func (at *AutoTrader) minStopLossPriceMovePct() float64 {
@@ -1128,8 +1131,8 @@ func (at *AutoTrader) decisionMinStopLossPriceMovePct(decision *kernel.Decision)
 
 // decisionMaxTakeProfitPriceMovePct is the executor's TP1 distance cap for
 // one decision: the selected candidate's class-profile cap when the kernel
-// hydrated one (U6: Decision.HunterV7MaxTPPct, already feasibility-raised),
-// else the strategy cap as before.
+// hydrated one (U6: Decision.HunterV7MaxTPPct), else the strategy cap as
+// before. (U39: caps are never feasibility-raised anymore.)
 func (at *AutoTrader) decisionMaxTakeProfitPriceMovePct(decision *kernel.Decision) float64 {
 	if decision != nil && decision.HunterV7MaxTPPct > 0 {
 		return decision.HunterV7MaxTPPct
@@ -1198,6 +1201,15 @@ func (at *AutoTrader) enforceSingleTradeLossLimit(decision *kernel.Decision, cur
 	if decision == nil || maxLossPct <= 0 || currentPrice <= 0 || equity <= 0 || decision.PositionSizeUSD <= 0 || decision.StopLoss <= 0 {
 		return decision.PositionSizeUSD, false, nil
 	}
+	// U48: under risk caps v2, the v2 ladder (0.75/1.0/1.25%)
+	// replaces the legacy cap whenever it is tighter.
+	v2Binding := false
+	if at.riskV2CapsActive() && at.isHunterV7Strategy() {
+		if capPct := riskV2CapPct(decision); capPct < maxLossPct {
+			maxLossPct = capPct
+			v2Binding = true
+		}
+	}
 
 	var riskDistance float64
 	switch side {
@@ -1222,6 +1234,13 @@ func (at *AutoTrader) enforceSingleTradeLossLimit(decision *kernel.Decision, cur
 	maxPositionSize := maxLossUSD / stopLossMovePct
 	if maxPositionSize <= 0 {
 		return decision.PositionSizeUSD, false, fmt.Errorf("❌ [RISK CONTROL] Invalid stop-loss risk for %s", decision.Symbol)
+	}
+	// U48 min-notional reconciliation: when the v2 cap is the
+	// binding constraint and it implies a position below the
+	// exchange minimum, reject — never upsize to fit the minimum.
+	if v2Binding && maxPositionSize < riskV2MinNotionalUSD {
+		return decision.PositionSizeUSD, false, fmt.Errorf("❌ [U48] %s capped position %.2f USDT is below the %.0f USDT exchange minimum at this stop distance (min_notional_exceeds_risk_cap)",
+			decision.Symbol, maxPositionSize, riskV2MinNotionalUSD)
 	}
 	logger.Infof("  ⚠️ [RISK CONTROL] %s estimated SL loss %.2f USDT exceeds %.2f%% equity cap %.2f USDT; reducing position %.2f → %.2f USDT",
 		decision.Symbol, estimatedLoss, maxLossPct, maxLossUSD, decision.PositionSizeUSD, maxPositionSize)
@@ -1299,12 +1318,10 @@ func (at *AutoTrader) repairHunterV7OpenDecision(decision *kernel.Decision, curr
 	if at.repairHunterV7DecisionPrice(decision, currentPrice, side) {
 		changed = true
 	}
-	if at.repairHunterV7StopLossDistance(decision, currentPrice, side) {
-		changed = true
-	}
-	if at.repairHunterV7RiskReward(decision, currentPrice, side) {
-		changed = true
-	}
+	// U39: the stop-distance and risk-reward repairs are deleted. The
+	// executor never widens/narrows a stop and never extends a
+	// take-profit to make the RR floor pass; validateOpenDecision
+	// rejects a sub-floor stop or a fee-net RR shortfall instead.
 	if changed {
 		logger.Infof("  🛠️ [HUNTER V7 PREFLIGHT] %s repaired for execution: price=%.8f stop_loss=%.8f take_profit=%.8f",
 			decision.Symbol, decision.Price, decision.StopLoss, decision.TakeProfit)
@@ -1362,96 +1379,6 @@ func (at *AutoTrader) repairHunterV7DecisionPrice(decision *kernel.Decision, cur
 	return true
 }
 
-func (at *AutoTrader) repairHunterV7StopLossDistance(decision *kernel.Decision, currentPrice float64, side string) bool {
-	if decision == nil || currentPrice <= 0 || decision.StopLoss <= 0 {
-		return false
-	}
-	if at.isHunterV7Strategy() && decision.Price > 0 {
-		maxDriftPct := at.decisionMaxEntryPriceDeviationPct(decision)
-		if maxDriftPct > 0 {
-			deviationPct := math.Abs(currentPrice-decision.Price) / decision.Price * 100
-			favorableDrift := (side == "long" && currentPrice < decision.Price) || (side == "short" && currentPrice > decision.Price)
-			repairMaxPct := maxDriftPct + 0.10
-			if repairMaxPct > 0.80 {
-				repairMaxPct = 0.80
-			}
-			if deviationPct > repairMaxPct && !(favorableDrift && deviationPct <= 4.0) {
-				return false
-			}
-		}
-	}
-	// The edge-miss widening below enforces the decision's own minimum
-	// (T2: U4/P2b). The wide-stop narrowing keeps the strategy floor: it is a
-	// small-account sizing heuristic, not a minimum, and U4 changes only the
-	// minimum (OD-10, O-3).
-	minStopPct := at.decisionMinStopLossPriceMovePct(decision)
-	if minStopPct <= 0 {
-		return false
-	}
-	narrowBasePct := at.minStopLossPriceMovePct()
-
-	var stopMovePct float64
-	switch side {
-	case "long":
-		stopMovePct = (currentPrice - decision.StopLoss) / currentPrice * 100
-	case "short":
-		stopMovePct = (decision.StopLoss - currentPrice) / currentPrice * 100
-	default:
-		return false
-	}
-	if stopMovePct >= minStopPct {
-		if at.isHunterV7Strategy() && narrowBasePct > 0 && stopMovePct > narrowBasePct+0.35 && stopMovePct <= 3.20 {
-			targetStopPct := narrowBasePct + 0.10
-			oldStop := decision.StopLoss
-			switch side {
-			case "long":
-				decision.StopLoss = currentPrice * (1 - targetStopPct/100)
-			case "short":
-				decision.StopLoss = currentPrice * (1 + targetStopPct/100)
-			}
-			logger.Infof("  🛠️ [HUNTER V7 PREFLIGHT] %s stop distance %.3f%% is too wide for small-account execution; adjusting stop_loss %.8f → %.8f",
-				decision.Symbol, stopMovePct, oldStop, decision.StopLoss)
-			return true
-		}
-		return false
-	}
-	// If live price has already crossed the proposed stop/invalidation, the
-	// setup is broken. Do not invent a new stop and chase the failed signal.
-	if stopMovePct <= 0 {
-		return false
-	}
-	// Only repair edge misses. For Hunter v7, the LLM can produce a valid stop
-	// at decision price that becomes slightly too tight after allowed entry
-	// drift; repair that execution-drift miss while still rejecting broken stops.
-	repairFloorPct := minStopPct - 0.15
-	if at.isHunterV7Strategy() {
-		if maxDriftPct := at.decisionMaxEntryPriceDeviationPct(decision); maxDriftPct > 0 {
-			repairFloorPct = math.Min(repairFloorPct, minStopPct-maxDriftPct-0.10)
-		}
-		if stopMovePct >= 0.75 {
-			repairFloorPct = math.Min(repairFloorPct, 0.75)
-		}
-	}
-	if stopMovePct < repairFloorPct {
-		return false
-	}
-
-	targetStopPct := minStopPct + 0.03
-	if at.isHunterV7Strategy() {
-		targetStopPct = minStopPct + 0.10
-	}
-	oldStop := decision.StopLoss
-	switch side {
-	case "long":
-		decision.StopLoss = currentPrice * (1 - targetStopPct/100)
-	case "short":
-		decision.StopLoss = currentPrice * (1 + targetStopPct/100)
-	}
-	logger.Infof("  🛠️ [HUNTER V7 PREFLIGHT] %s stop distance edge miss %.3f%% < %.3f%%; adjusting stop_loss %.8f → %.8f",
-		decision.Symbol, stopMovePct, minStopPct, oldStop, decision.StopLoss)
-	return true
-}
-
 // decisionMinRiskRewardRatio is the executor's RR floor for one decision:
 // the selected candidate's own floor when the kernel hydrated one (Task-2
 // candidates, U2/P2a: Decision.HunterV7MinRR, from the same
@@ -1483,64 +1410,6 @@ func (at *AutoTrader) hunterV7FeeNetCostPct() float64 {
 		tags = hunter.V7OutcomeTags
 	}
 	return store.EffectiveV7OutcomeTags(tags).FeeNetCostPct
-}
-
-func (at *AutoTrader) repairHunterV7RiskReward(decision *kernel.Decision, currentPrice float64, side string) bool {
-	if decision == nil || currentPrice <= 0 || decision.StopLoss <= 0 || decision.TakeProfit <= 0 {
-		return false
-	}
-	minRR := at.decisionMinRiskRewardRatio(decision)
-	if minRR <= 0 {
-		return false
-	}
-
-	riskDistance := 0.0
-	rewardDistance := 0.0
-	switch side {
-	case "long":
-		riskDistance = currentPrice - decision.StopLoss
-		rewardDistance = decision.TakeProfit - currentPrice
-	case "short":
-		riskDistance = decision.StopLoss - currentPrice
-		rewardDistance = currentPrice - decision.TakeProfit
-	default:
-		return false
-	}
-	if riskDistance <= 0 || rewardDistance <= 0 {
-		return false
-	}
-	// U22: the executor's RR check is fee-net, under the same OD-2
-	// convention as the kernel gate and the outcome tracker
-	// (store.V7FeeNetRRAtTP1): the round-trip cost is deducted from the
-	// reward distance and added to the risk distance.
-	fee := currentPrice * at.hunterV7FeeNetCostPct()
-	ratio := (rewardDistance - fee) / (riskDistance + fee)
-	if ratio >= minRR {
-		return false
-	}
-
-	// The reward distance whose fee-net RR reaches the floor (+ buffer):
-	// (R - fee) / (risk + fee) = minRR + 0.03.
-	requiredReward := (minRR+0.03)*(riskDistance+fee) + fee
-	maxMovePct := at.decisionMaxTakeProfitPriceMovePct(decision)
-	maxReward := math.Inf(1)
-	if maxMovePct > 0 {
-		maxReward = currentPrice * maxMovePct / 100
-	}
-	if requiredReward > maxReward {
-		return false
-	}
-
-	oldTP := decision.TakeProfit
-	switch side {
-	case "long":
-		decision.TakeProfit = currentPrice + requiredReward
-	case "short":
-		decision.TakeProfit = currentPrice - requiredReward
-	}
-	logger.Infof("  🛠️ [HUNTER V7 PREFLIGHT] %s fee-net RR %.2f < %.2f; adjusting take_profit %.8f → %.8f",
-		decision.Symbol, ratio, minRR, oldTP, decision.TakeProfit)
-	return true
 }
 
 func (at *AutoTrader) refreshHunterV7OpenPreflight(ctx *kernel.Context, decision *kernel.Decision, currentPrice, decisionPriceBeforeRepair float64, side string) (float64, bool, error) {
@@ -1646,12 +1515,8 @@ func (at *AutoTrader) verifyHunterV7MicroRefresh(ctx *kernel.Context, decision *
 	consistencyMax := at.microPriceConsistencyMaxPct()
 	if referencePrice > 0 {
 		driftPct := math.Abs(book.ExecutablePrice-referencePrice) / referencePrice * 100
-		// U9: the per-class drift limit, capped by the consistency bound (the
-		// pre-U9 rule min(strategy drift, 0.45) at defaults).
-		maxDrift := consistencyMax
-		if cfgDrift := at.decisionMaxEntryPriceDeviationPct(decision); cfgDrift > 0 && cfgDrift < maxDrift {
-			maxDrift = cfgDrift
-		}
+		// U9/U41: the per-class drift limit from the single shared helper.
+		maxDrift := at.hunterV7MaxEntryDriftPct(decision)
 		if needsFreshBook && driftPct > maxDrift {
 			return false, fmt.Errorf("❌ [HUNTER V7 MICRO] %s %s blocked: executable price drift %.3f%% exceeds %.3f%% after micro-refresh (entry_drift)",
 				candidate.V7SetupType, decision.Symbol, driftPct, maxDrift)
@@ -2090,6 +1955,7 @@ func (at *AutoTrader) evaluateHunterV7ExecutionGuardInternal(ctx *kernel.Context
 		}
 	}
 
+	backfillHunterV7SignalID(ctx, candidate, decision) // U40
 	if err := validateHunterV7DecisionSignalContract(candidate, decision); err != nil {
 		return hunterV7GuardOutcome{Err: err, Candidate: candidate}
 	}
@@ -2183,7 +2049,7 @@ func (at *AutoTrader) evaluateHunterV7ExecutionGuardInternal(ctx *kernel.Context
 	}
 
 	// Stage C (explicit position mutation) — applied only after all pure guards pass.
-	applyHunterV7RiskSizingPolicy(candidate, decision)
+	applyHunterV7RiskSizingPolicy(candidate, decision, at.riskV2CapsActive())
 	at.capHunterV7LowLiquidityPosition(decision, candidate)
 
 	return hunterV7GuardOutcome{Candidate: candidate}
@@ -2637,6 +2503,53 @@ func hunterV7ConfirmationCanBeSatisfiedByRefresh(code string) bool {
 	return local.V7ConfirmRefreshSatisfiable(code)
 }
 
+// backfillHunterV7SignalID (U40): when the LLM omitted
+// selected_hunter_v7_signal_id, recover it from the cycle's candidate
+// set iff exactly one ID-bearing candidate matches the decision's
+// (symbol, direction) AND that candidate is the one the guard already
+// resolved. Zero or multiple matches leave the field empty and the
+// contract validator rejects with signal_contract_missing, exactly as
+// before. (Root cause of the AKE rejection: a correct open died
+// because the model left the ID blank although the candidate set
+// identified the signal unambiguously.)
+func backfillHunterV7SignalID(ctx *kernel.Context, candidate *kernel.CandidateCoin, decision *kernel.Decision) bool {
+	if ctx == nil || candidate == nil || decision == nil {
+		return false
+	}
+	if strings.TrimSpace(decision.SelectedHunterV7SignalID) != "" || candidate.V7SignalID == "" {
+		return false
+	}
+	wantDirection := ""
+	if decision.Action == "open_long" {
+		wantDirection = "LONG"
+	} else if decision.Action == "open_short" {
+		wantDirection = "SHORT"
+	}
+	matches := 0
+	uniqueID := ""
+	for i := range ctx.CandidateCoins {
+		c := &ctx.CandidateCoins[i]
+		if c.V7SignalID == "" {
+			continue
+		}
+		if !strings.EqualFold(c.Symbol, decision.Symbol) {
+			continue
+		}
+		if wantDirection != "" && c.Direction != "" && !strings.EqualFold(c.Direction, wantDirection) {
+			continue
+		}
+		matches++
+		uniqueID = c.V7SignalID
+	}
+	if matches != 1 || uniqueID != candidate.V7SignalID {
+		return false
+	}
+	decision.SelectedHunterV7SignalID = uniqueID
+	logger.Infof("  ↩ [HUNTER V7 U40] %s %s: backfilled selected_hunter_v7_signal_id %q from the unique (symbol,direction) candidate match",
+		decision.Symbol, decision.Action, uniqueID)
+	return true
+}
+
 func validateHunterV7DecisionSignalContract(candidate *kernel.CandidateCoin, decision *kernel.Decision) error {
 	if candidate == nil || decision == nil {
 		return nil
@@ -2719,11 +2632,11 @@ func validateHunterV7RiskTagCombos(candidate *kernel.CandidateCoin, decision *ke
 	if err := validateHunterV7RiskTagCombosOnly(candidate, decision); err != nil {
 		return err
 	}
-	applyHunterV7RiskSizingPolicy(candidate, decision)
+	applyHunterV7RiskSizingPolicy(candidate, decision, false)
 	return nil
 }
 
-func applyHunterV7RiskSizingPolicy(candidate *kernel.CandidateCoin, decision *kernel.Decision) {
+func applyHunterV7RiskSizingPolicy(candidate *kernel.CandidateCoin, decision *kernel.Decision, riskV2Active bool) {
 	if candidate == nil || decision == nil {
 		return
 	}
@@ -2762,7 +2675,10 @@ func applyHunterV7RiskSizingPolicy(candidate *kernel.CandidateCoin, decision *ke
 	if containsStringValue(tags, "range_expansion_exhaustion") || containsStringValue(tags, "velocity_decelerating") {
 		apply(0.50, 10, "event_exhaustion_or_deceleration")
 	}
-	if strings.EqualFold(candidate.V7ExecutionTier, "REVIEWABLE") {
+	if strings.EqualFold(candidate.V7ExecutionTier, "REVIEWABLE") && !riskV2Active {
+		// U48: under risk caps v2 this automatic half-size is the
+		// EXEC>REV inversion and is removed; the v2 loss ladder
+		// (REV base 0.75% vs EXEC standard 1.0%) governs instead.
 		apply(0.50, 10, "reviewable_tier")
 	}
 
@@ -3125,6 +3041,16 @@ func (at *AutoTrader) validateOpenDecision(decision *kernel.Decision, currentPri
 
 	if minRiskRewardRatio > 0 {
 		ratio := rewardDistance / riskDistance
+		if at.isHunterV7Strategy() {
+			// U39/U22: for Hunter v7 the floor is evaluated fee-net
+			// under the OD-2 convention (round-trip cost deducted from
+			// the reward and added to the risk), exactly as the kernel
+			// admission gate and the outcome tracker compute it. The
+			// former repair path extended the take-profit until this
+			// check passed; now a shortfall simply rejects.
+			fee := currentPrice * at.hunterV7FeeNetCostPct()
+			ratio = (rewardDistance - fee) / (riskDistance + fee)
+		}
 		if ratio < minRiskRewardRatio {
 			return fmt.Errorf("❌ [RISK CONTROL] Risk-reward ratio %.2f below minimum %.2f for %s",
 				ratio, minRiskRewardRatio, decision.Symbol)

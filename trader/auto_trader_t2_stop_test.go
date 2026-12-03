@@ -1,7 +1,6 @@
 package trader
 
 import (
-	"math"
 	"testing"
 
 	"github.com/Aixxww/AiT/kernel"
@@ -40,34 +39,33 @@ func TestValidateOpenDecisionUsesHydratedT2StopFloor(t *testing.T) {
 	}
 }
 
-// The repair path widens edge misses to the T2 floor, leaves a T2 stop
-// between the T2 and native floors alone, and keeps the native narrowing.
-func TestRepairHunterV7StopUsesT2Floor(t *testing.T) {
+// U39: the stop repair is deleted. repairHunterV7OpenDecision never
+// widens an edge miss to a floor and never narrows a wide stop; a
+// sub-floor stop is rejected by validateOpenDecision instead (see
+// TestValidateOpenDecisionUsesHydratedT2StopFloor above).
+func TestU39OpenRepairNeverTouchesStop(t *testing.T) {
 	at := t2StopTrader()
 
-	d := t2StopDecision(99, 101.8, 0.5) // 1% stop
-	at.repairHunterV7StopLossDistance(d, 100, "long")
-	if d.StopLoss != 99 {
-		t.Fatalf("T2 1%% stop must not be widened, got %.4f", d.StopLoss)
+	cases := []struct {
+		name    string
+		stop    float64
+		tp      float64
+		minStop float64
+	}{
+		{"T2 1% stop above its 0.5% floor", 99, 101.8, 0.5},
+		{"native 1% stop (pre-U39 widened to 2.1%)", 99, 101.8, 0},
+		{"T2 0.3% stop below its floor (pre-U39 widened to 0.6%)", 99.7, 101, 0.5},
+		{"wide 2.5% stop (pre-U39 narrowed to 2.1%)", 97.5, 106, 0.5},
+		{"1.5% stop inside both bands", 98.5, 103, 0.5},
 	}
-	n := t2StopDecision(99, 101.8, 0) // native: widened to 2.1%
-	n.HunterV7MinRR = 0
-	at.repairHunterV7StopLossDistance(n, 100, "long")
-	if math.Abs(n.StopLoss-97.9) > 1e-9 {
-		t.Fatalf("native 1%% stop must be widened to 2.1%%, got %.4f", n.StopLoss)
-	}
-
-	e := t2StopDecision(99.7, 101, 0.5) // 0.3% stop: widened to 0.6%
-	if !at.repairHunterV7StopLossDistance(e, 100, "long") || math.Abs(e.StopLoss-99.4) > 1e-9 {
-		t.Fatalf("T2 0.3%% stop must be widened to 0.6%%, got %.4f", e.StopLoss)
-	}
-
-	w := t2StopDecision(97.5, 106, 0.5) // 2.5% stop: native narrowing to 2.1%, as before U4
-	if !at.repairHunterV7StopLossDistance(w, 100, "long") || math.Abs(w.StopLoss-97.9) > 1e-9 {
-		t.Fatalf("wide T2 stop must keep the native narrowing, got %.4f", w.StopLoss)
-	}
-	m := t2StopDecision(98.5, 103, 0.5) // 1.5% stop: inside both bands, untouched
-	if at.repairHunterV7StopLossDistance(m, 100, "long") || m.StopLoss != 98.5 {
-		t.Fatalf("T2 1.5%% stop must be untouched, got %.4f", m.StopLoss)
+	for _, tc := range cases {
+		d := t2StopDecision(tc.stop, tc.tp, tc.minStop)
+		at.repairHunterV7OpenDecision(d, 100, "long")
+		if d.StopLoss != tc.stop {
+			t.Fatalf("%s: stop_loss mutated to %.4f, want untouched %.4f", tc.name, d.StopLoss, tc.stop)
+		}
+		if d.TakeProfit != tc.tp {
+			t.Fatalf("%s: take_profit mutated to %.4f, want untouched %.4f", tc.name, d.TakeProfit, tc.tp)
+		}
 	}
 }

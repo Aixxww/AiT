@@ -51,7 +51,7 @@ func TestHunterV7EntropyBudget(t *testing.T) {
 	}
 
 	const (
-		maxGateFns      = 16 // baseline lock; target ≤3 after E5.1
+		maxGateFns      = 16  // baseline lock; target ≤3 after E5.1
 		maxGateLineSum  = 280 // baseline lock; target ≤80 after E5.1
 		maxSingleGateFn = 80
 	)

@@ -489,6 +489,10 @@ func TestU12_LLMTriggerConditional_HardBlocksAndDisabledAndInvalidRefused(t *tes
 		at.config.StrategyConfig.RiskControl.MaxTakeProfitPriceMovePct = 6.0
 		ctx, d := u12NonStampedShortCase(101.0, nil, nil)
 		d.Price = 101.0 // within 0.5% of live 101.0
+		// U39: SL 103.0 → 103.1 (2.08% at 101). The shared fixture's
+		// 103.0 sits 1.98% from 101 and only passed via the deleted
+		// preflight stop-widening.
+		d.StopLoss = 103.1
 
 		act := store.DecisionAction{Action: d.Action, Symbol: d.Symbol}
 		if ok := at.runGuardedDecision(ctx, d, &act, &store.DecisionRecord{}, t0); !ok {
@@ -591,9 +595,14 @@ func TestU12_LLMTriggerConditional_EndToEndFireGuardRRInvalidationAndRestart(t *
 	})
 
 	t.Run("fire_time_rr_failure_blocks_execution", func(t *testing.T) {
-		// At trigger 100.0: SL=102.05, TP=97.50 -> risk 2.05%, reward 2.50% -> RR=1.220 >= 1.2 (passes registration).
-		// At fire price 99.60 (0.40% drift < 0.45% micro cap) with MaxTP=2.50%:
-		// capped reward <= 2.50%, min stop with buffer >= 2.10% -> RR <= 1.19 < 1.20 (blocked at fire!).
+		// U39 fee-net registration math at trigger 100.0: SL=102.10,
+		// TP=97.00 -> risk 2.10%, reward 3.00% -> fee-net RR =
+		// (3.00-0.15)/(2.10+0.15) = 1.267 >= 1.2 (passes registration).
+		// At fire price 99.60 (0.40% drift < 0.45% micro cap): risk
+		// widens to 2.51% while reward shrinks to 2.61% -> fee-net RR
+		// = (2.61-0.15)/(2.51+0.15) = 0.925 < 1.20 (blocked at fire!).
+		// (The old SL=102.05/TP=97.50 pair passed registration only
+		// under the deleted gross-RR + stop-buffer fiction.)
 		firePx := 99.60
 		stubCoinAnkMarketTransport(t, firePx)
 		at, ft := p02Trader(t, "u12-fire-rr-fail", true, st, firePx)
@@ -611,11 +620,11 @@ func TestU12_LLMTriggerConditional_EndToEndFireGuardRRInvalidationAndRestart(t *
 				ActionIfTriggered: "open_short",
 			},
 		)
-		d.StopLoss = 102.05
-		d.TakeProfit = 97.50
+		d.StopLoss = 102.10
+		d.TakeProfit = 97.00
 
 		if ok := at.runGuardedDecision(ctx, d, &store.DecisionAction{Action: d.Action, Symbol: d.Symbol}, &store.DecisionRecord{}, t0); !ok {
-			t.Fatalf("registration at trigger 100.0 (RR=1.23) should succeed")
+			t.Fatalf("registration at trigger 100.0 (fee-net RR=1.267) should succeed")
 		}
 
 		tFire := t0.Add(5 * time.Minute)

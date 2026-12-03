@@ -25,7 +25,12 @@ func rrCoin(stack string, rewardPct float64) CandidateCoin {
 
 func defaultGeometry() HunterV7ExecutionGeometry {
 	// #77: the native floor is the configured value; these tests configure 1.5.
-	g := HunterV7EffectiveExecutionGeometry(0, 0, 0, 1.5, true) // MinRR 1.5, MaxTP 4.0
+	g := HunterV7EffectiveExecutionGeometry(0, 0, 0, 1.5, true) // MinRR 1.5
+	// U39: the TP cap is pinned explicitly at 4.0. Before U39 the
+	// feasibility raise produced 4.0 from the other defaults
+	// ((2.0+0.5)*1.5+0.25); the raise is gone, so the fixture states
+	// its intended cap directly.
+	g.MaxTPMovePct = 4.0
 	g.T2MinRR = 1.2
 	return g
 }

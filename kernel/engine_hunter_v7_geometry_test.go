@@ -49,7 +49,12 @@ func TestHunterV7SignalsToCandidateCoinsClassifyWithConfiguredGeometry(t *testin
 	if len(tightened) != 1 {
 		t.Fatalf("tight candidates = %d, want 1", len(tightened))
 	}
-	if tightened[0].V7ExecutionTier != "WATCH" || tightened[0].V7TierReason != "backend_rr_infeasible" {
+	// U39: under the configured 4.0% stop floor the fixture's raw 1.2%
+	// stop is infeasible as drawn (it can no longer be widened at
+	// execution), so construction-time tiering demotes it with
+	// stop_below_floor — the configured geometry reaching tiering is
+	// exactly what this test exists to prove.
+	if tightened[0].V7ExecutionTier != "WATCH" || tightened[0].V7TierReason != "stop_below_floor" {
 		t.Fatalf("configured geometry must reach construction-time tiering, got tier=%s reason=%s",
 			tightened[0].V7ExecutionTier, tightened[0].V7TierReason)
 	}

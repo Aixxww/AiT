@@ -25,9 +25,13 @@ func hunterV7LiveConfirmMMSCandidate() CandidateCoin {
 		V7LiquidityScore:   70,
 		V7RiskLevel:        "LOW",
 		V7EntryZone:        local.V7PriceZone{Lower: 0.70, Upper: 0.72},
-		V7Invalidation:     local.V7InvalidationRule{Price: 0.698},
-		V7Targets:          []local.V7Target{{Price: 0.74, Reason: "trend_continuation"}},
-		V7ReasonCodes:      []string{"mms_trend_ride", "mms_trend_continuation", "flow_taker_buy_strong"},
+		// U39: invalidation moved from the historical 0.698 (a 1.69%
+		// stop at the 0.71 reference, feasible only while the executor
+		// widened sub-floor stops) to 0.695, a 2.11% stop inside the
+		// feasible band [2.0%, 2.225%] of the default geometry.
+		V7Invalidation: local.V7InvalidationRule{Price: 0.695},
+		V7Targets:      []local.V7Target{{Price: 0.74, Reason: "trend_continuation"}},
+		V7ReasonCodes:  []string{"mms_trend_ride", "mms_trend_continuation", "flow_taker_buy_strong"},
 		V7RequiredConfirms: []string{
 			"5m_price_holds_ema20_or_trailing_support",
 			"taker_flow_not_flipping_against_direction",

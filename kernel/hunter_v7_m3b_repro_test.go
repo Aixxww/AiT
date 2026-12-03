@@ -98,7 +98,7 @@ var m3bAllNineCases = []m3bCase{
 		setupType: "alt_ladder_breakdown_short", stack: "", signalClass: store.V7ClassImpulse,
 		zoneLower: 0.29695500396590774, zoneUpper: 0.3008678486444835,
 		invalidation: 0.30610473672439553,
-		tp0: 0.2943051284664826, tp1: 0.27874944460898965, tp2: 0.26261985925202486,
+		tp0:          0.2943051284664826, tp1: 0.27874944460898965, tp2: 0.26261985925202486,
 		scanPrice: 0.2982,
 	},
 	{
@@ -106,7 +106,7 @@ var m3bAllNineCases = []m3bCase{
 		setupType: "alt_ladder_breakdown_short", stack: "", signalClass: store.V7ClassImpulse,
 		zoneLower: 0.02998424608785048, zoneUpper: 0.03056804409746326,
 		invalidation: 0.03092425,
-		tp0: 0.029417549232054644, tp1: 0.028008783406623394, tp2: 0.026194894057796615,
+		tp0:          0.029417549232054644, tp1: 0.028008783406623394, tp2: 0.026194894057796615,
 		scanPrice: 0.03017,
 	},
 	{
@@ -114,7 +114,7 @@ var m3bAllNineCases = []m3bCase{
 		setupType: "breakdown_momentum_short", stack: "", signalClass: store.V7ClassImpulse,
 		zoneLower: 0.087752427, zoneUpper: 0.08851794,
 		invalidation: 0.08992578,
-		tp0: 0.08714729371562796, tp1: 0.08117056365150323, tp2: 0.07559886777270582,
+		tp0:          0.08714729371562796, tp1: 0.08117056365150323, tp2: 0.07559886777270582,
 		scanPrice: 0.08799,
 	},
 	{
@@ -122,7 +122,7 @@ var m3bAllNineCases = []m3bCase{
 		setupType: "alt_ladder_breakdown_short", stack: "", signalClass: store.V7ClassImpulse,
 		zoneLower: 0.06151175998284031, zoneUpper: 0.06222908575105649,
 		invalidation: 0.06318914296609329,
-		tp0: 0.06081544678763248, tp1: 0.05421083787846275, tp2: 0.048083169887674235,
+		tp0:          0.06081544678763248, tp1: 0.05421083787846275, tp2: 0.048083169887674235,
 		scanPrice: 0.06174,
 	},
 	{
@@ -130,7 +130,7 @@ var m3bAllNineCases = []m3bCase{
 		setupType: "breakdown_momentum_short", stack: "", signalClass: store.V7ClassImpulse,
 		zoneLower: 0.005704556, zoneUpper: 0.00575432,
 		invalidation: 0.005845840000000001,
-		tp0: 0.005636316399999999, tp1: 0.005403886945647293, tp2: 0.005143446102165128,
+		tp0:          0.005636316399999999, tp1: 0.005403886945647293, tp2: 0.005143446102165128,
 		scanPrice: 0.00572,
 	},
 	{
@@ -138,7 +138,7 @@ var m3bAllNineCases = []m3bCase{
 		setupType: "alt_ladder_breakdown_short", stack: "", signalClass: store.V7ClassImpulse,
 		zoneLower: 0.28743524967392775, zoneUpper: 0.290153036413012,
 		invalidation: 0.2946426,
-		tp0: 0.28657971659786685, tp1: 0.2701994823322294, tp2: 0.255323753763237,
+		tp0:          0.28657971659786685, tp1: 0.2701994823322294, tp2: 0.255323753763237,
 		scanPrice: 0.2883,
 	},
 	{
@@ -146,7 +146,7 @@ var m3bAllNineCases = []m3bCase{
 		setupType: "alt_ladder_breakdown_short", stack: "", signalClass: store.V7ClassImpulse,
 		zoneLower: 0.08633701639200003, zoneUpper: 0.08691210773142852,
 		invalidation: 0.08842344,
-		tp0: 0.08546276137600016, tp1: 0.08063685682485919, tp2: 0.07584669263537512,
+		tp0:          0.08546276137600016, tp1: 0.08063685682485919, tp2: 0.07584669263537512,
 		scanPrice: 0.08652,
 	},
 	{
@@ -154,7 +154,7 @@ var m3bAllNineCases = []m3bCase{
 		setupType: "momentum_continuation_long", stack: local.V7StackT2, signalClass: store.V7ClassImpulse,
 		zoneLower: 1.1863, zoneUpper: 1.1874863,
 		invalidation: 1.1756233,
-		tp0: 0, tp1: 1.2088397, tp2: 1.2230753,
+		tp0:          0, tp1: 1.2088397, tp2: 1.2230753,
 		triggerPrice: 1.1874863,
 		scanPrice:    1.1982,
 	},
@@ -163,7 +163,7 @@ var m3bAllNineCases = []m3bCase{
 		setupType: "alt_ladder_breakdown_short", stack: "", signalClass: store.V7ClassImpulse,
 		zoneLower: 0.08480658619273516, zoneUpper: 0.08557160101556752,
 		invalidation: 0.0869211,
-		tp0: 0.0838034884874724, tp1: 0.07798799999999999, tp2: 0.07132568502217965,
+		tp0:          0.0838034884874724, tp1: 0.07798799999999999, tp2: 0.07132568502217965,
 		scanPrice: 0.08505,
 	},
 }
@@ -177,14 +177,16 @@ func TestHunterV7M3B_LiveStrategyGeometryResolution(t *testing.T) {
 		t.Fatalf("live T2 defaults mismatch: T2MinRR=%v T2MinSL=%v", liveGeom.T2MinRR, liveGeom.T2MinSLMovePct)
 	}
 
-	// Cross-check U1 default structural geometry (when MaxTP is unset/3.0 -> 3.25%).
+	// Cross-check U1 default structural geometry (MaxTP unset -> the
+	// configured default 3.0%; U39 removed the feasibility raise that
+	// used to lift it to 3.25%).
 	defaultCfg := &store.StrategyConfig{
 		CoinSource:  store.CoinSourceConfig{SourceType: "hunter_v7"},
 		RiskControl: store.RiskControlConfig{MinRiskRewardRatio: 1.2, MinStopLossPriceMovePct: 2.0, MaxEntryPriceDeviationPct: 0.5},
 	}
 	defaultGeom := HunterV7ExecutionGeometryForConfig(defaultCfg)
-	if defaultGeom.MaxTPMovePct != 3.25 {
-		t.Fatalf("default MaxTPMovePct = %v, want 3.25", defaultGeom.MaxTPMovePct)
+	if defaultGeom.MaxTPMovePct != 3.0 {
+		t.Fatalf("default MaxTPMovePct = %v, want 3.0 (U39: no feasibility raise)", defaultGeom.MaxTPMovePct)
 	}
 }
 
@@ -312,17 +314,17 @@ func TestHunterV7M3B_UnrecoverablePromptLivePriceCases(t *testing.T) {
 		if r := hunterV7BackendCappedRRWaitReason(atZLow, liveGeom); r != wantLive {
 			t.Fatalf("C%d %s at EntryZone.Lower=%.6f under live 3.5%% geometry: got %q, want %q", c.drCycle, c.symbol, c.zoneLower, r, wantLive)
 		}
-		// Cross-check U1 default 3.25% cap at EntryZone.Lower, fee-net
-		// (pass boundary rawRisk <= 2.433%): only C33 LISTA (2.417%)
-		// passes; C19/C23 (2.477%), C30 (2.508%), C41 (2.493%) and
-		// C20 (2.727%) all fail. Gross-era only C20 failed (2.708%).
+		// Cross-check U1 default cap at EntryZone.Lower, fee-net.
+		// U39: the default cap is the configured 3.0% (no feasibility
+		// raise to 3.25%), so the pass boundary tightens to rawRisk
+		// <= 2.225% and every case fails, C33 LISTA (2.417%) included;
+		// under the raised 3.25% cap (boundary 2.433%) C33 alone
+		// passed. C19/C23 (2.477%), C30 (2.508%), C41 (2.493%) and
+		// C20 (2.727%) fail under both.
 		gotDefault := hunterV7BackendCappedRRWaitReason(atZLow, defaultGeom)
 		wantDefault := "backend_rr_infeasible"
-		if c.drCycle == 33 {
-			wantDefault = ""
-		}
 		if gotDefault != wantDefault {
-			t.Fatalf("C%d %s at EntryZone.Lower under default 3.25%% cap: got %q, want %q", c.drCycle, c.symbol, gotDefault, wantDefault)
+			t.Fatalf("C%d %s at EntryZone.Lower under default 3.0%% cap: got %q, want %q", c.drCycle, c.symbol, gotDefault, wantDefault)
 		}
 
 		// Conditional TP_CAP cliff: just below P_fail = inv/(1 + 3.5/120),

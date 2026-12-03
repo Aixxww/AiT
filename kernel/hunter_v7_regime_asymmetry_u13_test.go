@@ -15,10 +15,10 @@ import (
 
 func TestU13_CounterTrendPredicateAndAbsentMarkerBehavior(t *testing.T) {
 	cases := []struct {
-		name       string
-		coin       CandidateCoin
-		wantCT     bool
-		wantKnown  bool
+		name      string
+		coin      CandidateCoin
+		wantCT    bool
+		wantKnown bool
 	}{
 		{
 			name: "native_long_in_trend_down_with_marker",
