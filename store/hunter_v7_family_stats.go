@@ -113,11 +113,16 @@ func (s *Store) HunterV7FamilyOutcomeStats(setupType, direction string) (V7Famil
 	if s == nil || s.DB() == nil || setupType == "" || direction == "" {
 		return V7FamilyOutcomeStats{}, false
 	}
+	// U44: strict verdict wins where present (an unresolved strict
+	// walk — empty outcome — must not shadow a resolved legacy one);
+	// fallback-tainted rows never feed family learning.
 	rows, err := s.DB().Query(
-		`SELECT fee_net_outcome, fee_net_r FROM hunter_v7_signal_records
+		`SELECT COALESCE(NULLIF(strict_fee_net_outcome, ''), fee_net_outcome), COALESCE(strict_fee_net_r, fee_net_r) FROM hunter_v7_signal_records
 		 WHERE setup_type = ? AND direction = ?
 		   AND cycle_number >= ?
-		   AND fee_net_outcome IN (?, ?)
+		   AND COALESCE(NULLIF(strict_fee_net_outcome, ''), fee_net_outcome) IN (?, ?)
+		   AND COALESCE(strict_fee_net_r, fee_net_r) IS NOT NULL
+		   AND COALESCE(tainted_for_learning, 0) = 0
 		   AND execution_tier IN ('EXECUTABLE', 'REVIEWABLE')
 		 ORDER BY cycle_number DESC, id DESC
 		 LIMIT ?`,

@@ -558,6 +558,13 @@ type V7SignalOutput struct {
 	// It is recorded data only — nothing reads it for scoring, tiers or
 	// the LLM payload — and it persists via the record's RawJSON snapshot.
 	ModuleOutcomes []V7ModuleOutcome `json:"module_outcomes,omitempty"`
+
+	// U49 router v2 verdicts (internal; stamped by the router_v2
+	// pass for the kernel's shadow log and the enforce path).
+	RouterV2Stretched bool     `json:"-"`
+	RouterV2Reasons   []string `json:"-"`
+	RouterV2Room      float64  `json:"-"`
+	RouterV2RoomOK    bool     `json:"-"`
 }
 
 // V7SignalModule is the interface that every trading setup module must implement.
@@ -700,7 +707,9 @@ type V7Config struct {
 	SetupThresholds        map[string]V7SetupThresholds `json:"setup_thresholds,omitempty"`
 	SignalRecorder         V7SignalRecorder             `json:"-"` // Optional callback for signal persistence
 	CycleNumber            int                          `json:"-"` // Current cycle number for recorder
-	WatchStateManager      *V7SignalStateManager        `json:"-"` // Optional cross-cycle watch state tracker
+	// RouterV2Mode (U49): "shadow" (default) / "enforce" / "off".
+	RouterV2Mode      string                `json:"-"`
+	WatchStateManager *V7SignalStateManager `json:"-"` // Optional cross-cycle watch state tracker
 
 	// Task-2 transplanted setup module (M3). Nil or Enabled=false keeps
 	// the module fully off: routing output is then identical to before.
