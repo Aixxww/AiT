@@ -17,6 +17,12 @@ const maxDegradedContextCacheAge = 30 * time.Minute
 
 // runCycle runs one trading cycle (using AI full decision-making)
 func (at *AutoTrader) runCycle() error {
+	// U47 per-cycle checkpoint: a STOPPED scope aborts the cycle
+	// before any market or LLM work happens.
+	if err := at.checkRuntimeScopeForCycle(); err != nil {
+		at.logWarnf("⛔ [U47] %v", err)
+		return nil
+	}
 	resolvedCfg := at.refreshResolved() // #95: resolve the trading config once per cycle
 	// U30: stamp persisted V7 records with the trader's persistent
 	// decision-cycle number (DB-seeded at startup; saveDecision assigns

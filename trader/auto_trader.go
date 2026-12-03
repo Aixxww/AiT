@@ -162,7 +162,9 @@ type AutoTrader struct {
 	exchangeID             string // Exchange account UUID
 	showInCompetition      bool   // Whether to show in competition page
 	config                 AutoTraderConfig
-	trader                 Trader // Use Trader interface (supports multiple platforms)
+	scopeGateOnce          sync.Once         // U47: lazy runtime-scope gate
+	scopeGateInst          *runtimeScopeGate // U47
+	trader                 Trader            // Use Trader interface (supports multiple platforms)
 	mcpClient              mcp.AIClient
 	store                  *store.Store           // Data storage (decision records, etc.)
 	strategyEngine         *kernel.StrategyEngine // Strategy engine (uses strategy configuration)
@@ -627,6 +629,10 @@ func (at *AutoTrader) Run() (err error) {
 
 	at.stopMonitorCh = make(chan struct{})
 	at.startTime = time.Now()
+
+	// U47 startup checkpoint: announce the runtime scope before
+	// any monitor or cycle starts.
+	at.logRuntimeScopeAtStartup()
 
 	logger.Info("🚀 AI-driven automatic trading system started")
 	at.logInfof("💰 Initial balance: %.2f USDT", at.initialBalance)

@@ -677,6 +677,14 @@ type RiskControlConfig struct {
 	// shadow telemetry hook. The telemetry is inert (log-only), so
 	// it defaults to enabled; the switch exists as a kill lever.
 	GeometryEVShadowDisabled bool `json:"geometry_ev_shadow_disabled,omitempty"`
+	// RuntimeScopeGateEnabled (U47) arms the runtime scope gate:
+	// the scope file (RuntimeScopeFile, default
+	// config/runtime_scope.json) then governs cycles and live
+	// order dispatch, fail-closed. Default off preserves legacy
+	// behavior; the shipped scope file is STOPPED, so arming the
+	// gate halts trading until the file is deliberately flipped.
+	RuntimeScopeGateEnabled bool   `json:"runtime_scope_gate_enabled,omitempty"`
+	RuntimeScopeFile        string `json:"runtime_scope_file,omitempty"`
 	// SetupGeometryOverrides overrides the per-setup backend RR relaxations
 	// (U6, F13); read through EffectiveV7SetupGeometryOverrides.
 	SetupGeometryOverrides map[string]V7SetupGeometryOverride `json:"setup_geometry_overrides,omitempty"`

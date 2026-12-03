@@ -74,6 +74,11 @@ func (at *AutoTrader) freshOpenExecutionPrice(symbol, side string) (float64, boo
 
 // executeDecisionWithRecord executes AI decision and records detailed information
 func (at *AutoTrader) executeDecisionWithRecord(ctx *kernel.Context, decision *kernel.Decision, actionRecord *store.DecisionAction) error {
+	// U47 order-adapter checkpoint: the runtime scope is the last
+	// line of defense before any exchange dispatch.
+	if err := at.checkRuntimeScopeForAction(decision.Action); err != nil {
+		return err
+	}
 	// U42: LLM reduce actions are guarded against fallback-sourced
 	// snapshots and stale decision prices before they dispatch.
 	if err := at.guardHunterV7LLMReduceAction(ctx, decision, actionRecord); err != nil {
