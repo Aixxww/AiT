@@ -247,7 +247,7 @@ func TestU35VerticalExtensionCap(t *testing.T) {
 		t.Fatalf("vertical move must be tagged: %v", cand.V7RiskTags)
 	}
 	d := &kernel.Decision{Symbol: "IGNUSDT", PositionSizeUSD: 100}
-	applyHunterV7RiskSizingPolicy(cand, d)
+	applyHunterV7RiskSizingPolicy(cand, d, false)
 	if d.PositionSizeUSD != 50 {
 		t.Fatalf("c5b tag must halve the size: got %.2f", d.PositionSizeUSD)
 	}

@@ -289,6 +289,24 @@ func (s *PositionStore) GetLastClosedPositionTime(traderID string) (int64, error
 	return pos.ExitTime, nil
 }
 
+// LatestClosedPosition (U48) returns the most recently closed
+// position for one (trader, symbol, side); ok=false when none is
+// recorded. Side matching is case-insensitive.
+func (s *PositionStore) LatestClosedPosition(traderID, symbol, side string) (TraderPosition, bool, error) {
+	var pos TraderPosition
+	err := s.db.Where("trader_id = ? AND status = ? AND exit_time > 0 AND symbol = ? AND UPPER(side) = ?",
+		traderID, "CLOSED", symbol, strings.ToUpper(side)).
+		Order("exit_time DESC").
+		First(&pos).Error
+	if err == gorm.ErrRecordNotFound {
+		return TraderPosition{}, false, nil
+	}
+	if err != nil {
+		return TraderPosition{}, false, fmt.Errorf("failed to get latest closed position: %w", err)
+	}
+	return pos, true, nil
+}
+
 // SyncClosedPositions syncs closed positions from exchange
 func (s *PositionStore) SyncClosedPositions(traderID, exchangeID, exchangeType string, records []ClosedPnLRecord) (int, int, error) {
 	created, skipped := 0, 0
