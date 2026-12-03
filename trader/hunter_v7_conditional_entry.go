@@ -441,6 +441,19 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 	}
 	storedDecision.HunterV7IntentKey = at.openIntentKey(decision, side) + "|conditional"
 	maxPendingDur := time.Duration(at.conditionalEntryConfig().MaxPendingMinutes * float64(time.Minute))
+	// U49: class windows cap the pending lifetime (IMPULSE 75m /
+	// TRIGGER 30m). Shadow logs the would-be cap; enforce applies.
+	if w := local.RouterV2ClassWindowMinutes(local.V7SetupType(candidate.V7SetupType)); w > 0 {
+		switch at.routerV2Mode() {
+		case local.RouterV2ModeEnforce:
+			if d := time.Duration(w) * time.Minute; d < maxPendingDur {
+				maxPendingDur = d
+			}
+		case local.RouterV2ModeShadow:
+			logger.Infof("  🧪 [U49-SHADOW] %s %s conditional window would cap at %dm (config %.0fm)",
+				decision.Symbol, side, w, maxPendingDur.Minutes())
+		}
+	}
 	if opts.LLMTriggerConditional && opts.ExpiresInBars > 0 {
 		// U12b F8c: reject absurd / int64-overflowing expires_in_bars fail-closed
 		// before multiplying by bar duration.
@@ -559,7 +572,16 @@ func (at *AutoTrader) checkHunterV7ConditionalEntries(now time.Time) {
 			delete(at.conditional.pending, k)
 			pinsDirty = true
 			logger.Infof("  ⌛ [HUNTER V7 CONDITIONAL] %s %s expired without a trigger close", p.Decision.Symbol, p.Side)
-			at.closePendingEntryRecord(p, store.LifecycleStatusEntryCancelled, "expired without a trigger close")
+			note := "expired without a trigger close"
+			// U49: an expired-unfilled confirmation is a negative
+			// feature on its cell (feeds the U45/U46 statistics via
+			// the lifecycle record). Recorded in shadow and
+			// enforce alike — it is bookkeeping, not behavior.
+			if at.routerV2Mode() != local.RouterV2ModeOff {
+				note += " [router_v2 neg-feature: confirm_expired_unfilled]"
+				logger.Infof("  🧪 [U49] %s %s confirm_expired_unfilled (%s %s)", p.Decision.Symbol, p.Side, p.Candidate.V7SetupType, p.Candidate.Direction)
+			}
+			at.closePendingEntryRecord(p, store.LifecycleStatusEntryCancelled, note)
 			continue
 		}
 		if p.TriggerMode == store.V7ConditionalModePullbackRejection {
@@ -619,7 +641,7 @@ func (at *AutoTrader) checkHunterV7ConditionalEntries(now time.Time) {
 			}
 			if needsConfirm {
 				if confirmBar != nil && b.CloseTime >= confirmCloseMs {
-					if at.resolveHunterV7ConfirmFire(p, k, confirmTF, confirmBar, confirmCloseMs, &fire) {
+					if at.resolveHunterV7ConfirmFire(p, k, confirmTF, confirmBar, confirmCloseMs, nowMs, &fire) {
 						pinsDirty = true
 					}
 					resolved = true
@@ -645,7 +667,7 @@ func (at *AutoTrader) checkHunterV7ConditionalEntries(now time.Time) {
 				// above could not run past it, but the watermark proves 1m
 				// processing already reached the confirmation close in an
 				// earlier pass without an invalidation touch.
-				if at.resolveHunterV7ConfirmFire(p, k, confirmTF, confirmBar, confirmCloseMs, &fire) {
+				if at.resolveHunterV7ConfirmFire(p, k, confirmTF, confirmBar, confirmCloseMs, nowMs, &fire) {
 					pinsDirty = true
 				}
 			} else if confirmBar == nil && confirmLatestMs > p.Last5mBarClose {
@@ -716,14 +738,51 @@ func (at *AutoTrader) hunterV7ConfirmBar(p *hunterV7PendingEntry, tf string, lon
 // stages a confirm-type pending entry for execution on its confirmation
 // bar. The caller owns pinsDirty bookkeeping. Returns true when the entry
 // left the pending map (fired or collar-cancelled).
-func (at *AutoTrader) resolveHunterV7ConfirmFire(p *hunterV7PendingEntry, key, tf string, bar *datafetch.Kline, closeMs int64, fire *[]hunterV7PendingEntry) bool {
-	stopDist := math.Abs(p.Trigger - p.Invalidation)
-	if stopDist > 0 && math.Abs(bar.Close-p.Trigger) > hunterV7ChaseCollarStopFraction*stopDist {
+func (at *AutoTrader) resolveHunterV7ConfirmFire(p *hunterV7PendingEntry, key, tf string, bar *datafetch.Kline, closeMs int64, nowMs int64, fire *[]hunterV7PendingEntry) bool {
+	// U49: a TRIGGER-class confirmation is a market entry only
+	// inside a short post-close window (90s); a stale confirmation
+	// cancels instead of chasing. Enforce mode only.
+	if at.routerV2Mode() == local.RouterV2ModeEnforce &&
+		local.RouterV2SetupClass(local.V7SetupType(p.Candidate.V7SetupType)) == "TRIGGER" &&
+		nowMs-closeMs > routerV2TriggerMarketWindowMs {
 		delete(at.conditional.pending, key)
-		logger.Infof("  ✖ [HUNTER V7 CONDITIONAL] %s %s cancelled: chase collar — closed %s confirmation at %.8f ran %.0f%% of the stop distance past trigger %.8f (limit %.0f%%)",
-			p.Decision.Symbol, p.Side, tf, bar.Close, math.Abs(bar.Close-p.Trigger)/stopDist*100, p.Trigger, hunterV7ChaseCollarStopFraction*100)
-		at.closePendingEntryRecord(p, store.LifecycleStatusEntryCancelled, "chase collar: confirmation close too far past the trigger")
+		logger.Infof("  ✖ [HUNTER V7 CONDITIONAL] %s %s cancelled: router v2 trigger window — confirmation closed %dms ago (> %dms)",
+			p.Decision.Symbol, p.Side, nowMs-closeMs, routerV2TriggerMarketWindowMs)
+		at.closePendingEntryRecord(p, store.LifecycleStatusEntryCancelled, "router v2: trigger confirmation stale (>90s after close)")
 		return true
+	}
+	stopDist := math.Abs(p.Trigger - p.Invalidation)
+	if stopDist > 0 {
+		// U41: the chase collar and the micro-refresh entry-drift gate
+		// share one limit — the tighter of the 0.35-of-stop collar and
+		// the drift cap (hunterV7MaxEntryDriftPct, as a price distance
+		// from the trigger). Pre-U41 the two disagreed and closes in
+		// the dead zone between them (AKE 0.497%, H 0.55%, LIGHT
+		// 0.583% past trigger vs a 0.70% collar and a 0.45% cap) fired
+		// here and then died at the drift gate.
+		limit := hunterV7ChaseCollarStopFraction * stopDist
+		binding := "chase collar"
+		if driftPct := at.hunterV7MaxEntryDriftPct(&p.Decision); driftPct > 0 && p.Trigger > 0 {
+			if d := driftPct / 100 * p.Trigger; d < limit {
+				limit = d
+				binding = "entry-drift cap"
+			}
+		}
+		// U49: TRIGGER-class fires are capped at trigger + 0.25R.
+		if at.routerV2Mode() == local.RouterV2ModeEnforce &&
+			local.RouterV2SetupClass(local.V7SetupType(p.Candidate.V7SetupType)) == "TRIGGER" {
+			if d := routerV2TriggerMaxOverR * stopDist; d < limit {
+				limit = d
+				binding = "router v2 trigger +0.25R"
+			}
+		}
+		if math.Abs(bar.Close-p.Trigger) > limit {
+			delete(at.conditional.pending, key)
+			logger.Infof("  ✖ [HUNTER V7 CONDITIONAL] %s %s cancelled: chase collar — closed %s confirmation at %.8f ran %.0f%% of the stop distance past trigger %.8f (unified limit %.8f, binding: %s)",
+				p.Decision.Symbol, p.Side, tf, bar.Close, math.Abs(bar.Close-p.Trigger)/stopDist*100, p.Trigger, limit, binding)
+			at.closePendingEntryRecord(p, store.LifecycleStatusEntryCancelled, "chase collar: confirmation close too far past the trigger (unified U41 limit, binding: "+binding+")")
+			return true
+		}
 	}
 	delete(at.conditional.pending, key) // removed before sending: executes at most once
 	firedCopy := *p

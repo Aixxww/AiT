@@ -183,6 +183,7 @@ func GetWithTimeframes(symbol string, timeframes []string, primaryTimeframe stri
 	for _, tf := range timeframes {
 		var klines []Kline
 		var err error
+		src := "" // U42 provenance stamp for this timeframe
 
 		if isXyzAsset {
 			// Use Hyperliquid API for xyz dex assets
@@ -191,7 +192,9 @@ func GetWithTimeframes(symbol string, timeframes []string, primaryTimeframe stri
 				logger.Infof("⚠️ Failed to get %s %s K-line from Hyperliquid: %v", symbol, tf, err)
 				continue
 			}
+			src = "hyperliquid"
 		} else {
+			src = "binance"
 			// Try Binance public API first (real-time volume, no empty trailing candle)
 			klines, err = getKlinesFromBinance(symbol, tf, 200)
 			if err != nil || len(klines) == 0 {
@@ -205,6 +208,7 @@ func GetWithTimeframes(symbol string, timeframes []string, primaryTimeframe stri
 					logger.Infof("⚠️ Failed to get %s %s K-line from CoinAnk: %v", symbol, tf, err)
 					continue
 				}
+				src = "coinank"
 			} else if isStaleData(klines, symbol) {
 				// Binance returned stale data (price freeze + zero volume), fall back to CoinAnk
 				logger.Infof("⚠️ Binance %s %s kline stale (price freeze + zero volume), falling back to CoinAnk", symbol, tf)
@@ -217,6 +221,7 @@ func GetWithTimeframes(symbol string, timeframes []string, primaryTimeframe stri
 					logger.Infof("⚠️ CoinAnk %s %s K-line also empty after Binance stale fallback", symbol, tf)
 					continue
 				}
+				src = "coinank"
 			}
 		}
 
@@ -232,6 +237,12 @@ func GetWithTimeframes(symbol string, timeframes []string, primaryTimeframe stri
 
 		// Calculate series data for this timeframe (use count from config)
 		seriesData := calculateTimeframeSeries(klines, tf, count, opt.periods)
+		// U42: stamp provenance unconditionally — before U42 a CoinAnk
+		// fallback series was indistinguishable from primary Binance
+		// data in the LLM's snapshot (the ICNT / RIVER closes).
+		seriesData.Source = src
+		seriesData.QuotePair = symbol
+		seriesData.FetchedAtUnixMs = time.Now().UnixMilli()
 		timeframeData[tf] = seriesData
 	}
 
@@ -313,6 +324,12 @@ func BuildDataFromPreFetched(symbol string, pre *PreFetchedData, timeframes []st
 		}
 
 		seriesData := calculateTimeframeSeries(klines, tf, count, opt.periods)
+		// U42: pre-fetched series carry their own provenance label so
+		// every built series is stamped; only "coinank" counts as a
+		// fallback for the trader's reduce-action guard.
+		seriesData.Source = "prefetched"
+		seriesData.QuotePair = symbol
+		seriesData.FetchedAtUnixMs = time.Now().UnixMilli()
 		timeframeData[tf] = seriesData
 	}
 

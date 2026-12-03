@@ -136,6 +136,7 @@ func BuildHunterV7SignalDBRecordsWithAudit(cycleNum int, records []local.V7Signa
 			Status:            string(sig.Status),
 			ExecutionQuality:  string(sig.ExecutionQuality),
 			ExecutionTier:     rec.Tier,
+			EntryMode:         string(sig.EntryMode),
 			TierReason:        rec.TierReason,
 			AIPriority:        sig.AIPriority,
 			SetupScore:        sig.SetupScore,
