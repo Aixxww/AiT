@@ -17,6 +17,12 @@ const maxDegradedContextCacheAge = 30 * time.Minute
 
 // runCycle runs one trading cycle (using AI full decision-making)
 func (at *AutoTrader) runCycle() error {
+	// U47 per-cycle checkpoint: a STOPPED scope aborts the cycle
+	// before any market or LLM work happens.
+	if err := at.checkRuntimeScopeForCycle(); err != nil {
+		at.logWarnf("⛔ [U47] %v", err)
+		return nil
+	}
 	resolvedCfg := at.refreshResolved() // #95: resolve the trading config once per cycle
 	// U30: stamp persisted V7 records with the trader's persistent
 	// decision-cycle number (DB-seeded at startup; saveDecision assigns
@@ -86,6 +92,21 @@ func (at *AutoTrader) runCycle() error {
 		reason := strings.Join(ctx.DegradationReasons, "; ")
 		at.logWarnf("⚠️ Trading context degraded: %s", reason)
 		record.ExecutionLog = append(record.ExecutionLog, fmt.Sprintf("⚠️ Trading context degraded: %s", reason))
+	}
+
+	// U44: taint this cycle's signal tracks whose decision data fell
+	// back to CoinAnk (U42 provenance stamps), so the strict
+	// scoreboard's learning reads exclude them.
+	if at.v7OutcomeTracker != nil {
+		fallback := map[string]bool{}
+		for sym, md := range ctx.MarketDataMap {
+			if md != nil && md.HasFallbackTimeframe() {
+				fallback[sym] = true
+			}
+		}
+		if len(fallback) > 0 {
+			at.v7OutcomeTracker.MarkTainted(fallback, startedAt)
+		}
 	}
 
 	// Save equity snapshot independently (decoupled from AI decision, used for drawing profit curve)
@@ -170,6 +191,25 @@ func (at *AutoTrader) runCycle() error {
 		record.ExecutionLog = append(record.ExecutionLog,
 			fmt.Sprintf("AI call duration: %d ms | prompt: %d tokens, output: %d tokens, total: %d",
 				record.AIRequestDurationMs, record.PromptTokens, record.CompletionTokens, record.TotalTokens))
+	}
+
+	// U51: persist the prompt-final tiers (the tiers the LLM
+	// actually saw) onto this cycle's signal records — the live
+	// recorder callback fires before the prompt exists, so the
+	// stamp lands here, after the decision call. Gated on the
+	// contract v3 flag like the rest of U51.
+	if at.config.StrategyConfig != nil &&
+		at.config.StrategyConfig.RiskControl.EffectiveLLMContractV3Mode() != store.DefaultLLMContractV3Mode &&
+		len(ctx.HunterV7PromptFinal) > 0 && at.store != nil {
+		stamps := make([]store.PromptFinalTierStamp, 0, len(ctx.HunterV7PromptFinal))
+		for _, f := range ctx.HunterV7PromptFinal {
+			stamps = append(stamps, store.PromptFinalTierStamp{Symbol: f.Symbol, SetupType: f.SetupType, Tier: f.Tier, Reason: f.TierReason})
+		}
+		if n, err := at.store.HunterV7Signal().ApplyPromptFinalTiers(int(at.cycleNumber), stamps); err != nil {
+			at.logInfof("  ⚠ [U51] prompt-final tier stamp failed: %v", err)
+		} else if n > 0 {
+			at.logInfof("  📝 [U51] prompt-final tiers stamped on %d signal record(s)", n)
+		}
 	}
 
 	// Save chain of thought, decisions, and input prompt even if there's an error (for debugging)

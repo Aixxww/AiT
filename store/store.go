@@ -32,6 +32,7 @@ type Store struct {
 	aiCharge       *AIChargeStore
 	telegramConfig TelegramConfigStore
 	hunterV7Signal *HunterV7SignalStore
+	hunterV7Shadow *HunterV7ShadowStore
 	hunterV7Mover  *HunterV7MoverStore
 	mfa            *MFAStore
 
@@ -173,6 +174,9 @@ func (s *Store) initTables() error {
 	}
 	if err := s.HunterV7Signal().initTables(); err != nil {
 		return fmt.Errorf("failed to initialize hunter v7 signal tables: %w", err)
+	}
+	if err := s.HunterV7Shadow().initTables(); err != nil {
+		return fmt.Errorf("failed to initialize hunter v7 shadow tables: %w", err)
 	}
 	if err := s.HunterV7Mover().initTables(); err != nil {
 		return fmt.Errorf("failed to initialize hunter v7 mover tables: %w", err)
@@ -338,6 +342,16 @@ func (s *Store) HunterV7Signal() *HunterV7SignalStore {
 		s.hunterV7Signal = NewHunterV7SignalStore(s.gdb)
 	}
 	return s.hunterV7Signal
+}
+
+// HunterV7Shadow gets the U52 live-shadow ledger storage.
+func (s *Store) HunterV7Shadow() *HunterV7ShadowStore {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hunterV7Shadow == nil {
+		s.hunterV7Shadow = NewHunterV7ShadowStore(s.gdb)
+	}
+	return s.hunterV7Shadow
 }
 
 // HunterV7Mover gets Hunter v7 mover label storage
