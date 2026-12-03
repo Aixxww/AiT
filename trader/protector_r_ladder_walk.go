@@ -42,11 +42,27 @@ func rLadderROf(price, entry, d float64, long bool) float64 {
 	return (entry - price) / (entry * d)
 }
 
+// rLadderWalkResult is the detailed outcome of a ladder walk:
+// the gross R and events, plus where the walk terminated
+// (U52's live shadow walker needs the exit bar and price).
+type rLadderWalkResult struct {
+	GrossR     float64
+	Events     rLadderEvents
+	Terminated bool // stop or TP2 consumed the position before the last bar
+	ExitBar    int  // index into bars of the terminating bar (-1 if none)
+	ExitR      float64
+}
+
 // simulateRLadderWalk replays the ladder over walk bars (the bars
 // AFTER the anchor bar, per the OD-2 convention) and returns the
 // gross R over the original position plus the event flags. Fee-net
 // conversion is rLadderToNet, identical to the reference.
 func simulateRLadderWalk(bars []rLadderBar, entry, d float64, long bool, tp1StructR float64) (float64, rLadderEvents) {
+	res := simulateRLadderWalkDetailed(bars, entry, d, long, tp1StructR)
+	return res.GrossR, res.Events
+}
+
+func simulateRLadderWalkDetailed(bars []rLadderBar, entry, d float64, long bool, tp1StructR float64) rLadderWalkResult {
 	const tp0R, tp2R = 0.75, 2.0
 	tp1R := 1.25
 	if tp1StructR > 0 && tp1StructR < tp1R {
@@ -57,8 +73,9 @@ func simulateRLadderWalk(bars []rLadderBar, entry, d float64, long bool, tp1Stru
 	tp0Done, tp1Done := false, false
 	var ev rLadderEvents
 	lastCloseR := 0.0
+	res := rLadderWalkResult{ExitBar: -1}
 
-	for _, b := range bars {
+	for barIdx, b := range bars {
 		var hiR, loR float64
 		if long {
 			hiR = rLadderROf(b.High, entry, d, long)
@@ -99,6 +116,9 @@ func simulateRLadderWalk(bars []rLadderBar, entry, d float64, long bool, tp1Stru
 				ev.FullStop = true
 			}
 			remaining = 0
+			res.Terminated = true
+			res.ExitBar = barIdx
+			res.ExitR = exitR
 			break
 		}
 		if hiR > peakR {
@@ -126,13 +146,18 @@ func simulateRLadderWalk(bars []rLadderBar, entry, d float64, long bool, tp1Stru
 			realized += remaining * tp2R
 			remaining = 0
 			ev.TP2 = true
+			res.Terminated = true
+			res.ExitBar = barIdx
+			res.ExitR = tp2R
 			break
 		}
 	}
 	if remaining > 0 {
 		realized += remaining * lastCloseR
 	}
-	return realized, ev
+	res.GrossR = realized
+	res.Events = ev
+	return res
 }
 
 // rLadderToNet converts gross R to fee-net R exactly as the

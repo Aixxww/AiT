@@ -94,6 +94,11 @@ func (at *AutoTrader) executeDecisionWithRecord(ctx *kernel.Context, decision *k
 		if err := at.enforceDailyLossBreaker(decision.Symbol, decision.Action); err != nil {
 			return err
 		}
+		// U48: risk caps v2 open gates (cooldowns, margin soft
+		// gate, near-limit A-grade-only, portfolio open-risk cap).
+		if err := at.enforceRiskV2OpenGates(ctx, decision); err != nil {
+			return err
+		}
 		// U9: an open on a conditional candidate becomes a pending entry.
 		if decision.HunterV7ConditionalEntry {
 			return at.registerHunterV7ConditionalEntry(ctx, decision, side, actionRecord, time.Now())
@@ -211,6 +216,16 @@ func (at *AutoTrader) executeOpenLongWithRecord(ctx *kernel.Context, decision *k
 	// F08: also covers conditional fills, which call this directly.
 	if err := at.enforceDailyLossBreaker(decision.Symbol, decision.Action); err != nil {
 		return err
+	}
+	// U50: geometry contract — compile and (under enforce) bind
+	// before any sizing/repair below consumes the geometry. This
+	// funnel covers conditional fills too, like F08 above.
+	if at.isHunterV7Strategy() && ctx != nil {
+		if cand := hunterV7CandidateForDecision(ctx, decision); cand != nil {
+			if at.applyGeometryContract(ctx, decision, cand, actionRecord) {
+				return fmt.Errorf("❌ [U50] %s %s blocked: geometry contract could not bind a tradable geometry (%s)", decision.Symbol, decision.Action, store.V7BlockedReasonGeometryContract)
+			}
+		}
 	}
 	logger.Infof("  📈 Open long: %s", decision.Symbol)
 	requestedPositionSize := decision.PositionSizeUSD
@@ -368,6 +383,14 @@ func (at *AutoTrader) executeOpenShortWithRecord(ctx *kernel.Context, decision *
 	// F08: also covers conditional fills, which call this directly.
 	if err := at.enforceDailyLossBreaker(decision.Symbol, decision.Action); err != nil {
 		return err
+	}
+	// U50: geometry contract — see executeOpenLongWithRecord.
+	if at.isHunterV7Strategy() && ctx != nil {
+		if cand := hunterV7CandidateForDecision(ctx, decision); cand != nil {
+			if at.applyGeometryContract(ctx, decision, cand, actionRecord) {
+				return fmt.Errorf("❌ [U50] %s %s blocked: geometry contract could not bind a tradable geometry (%s)", decision.Symbol, decision.Action, store.V7BlockedReasonGeometryContract)
+			}
+		}
 	}
 	logger.Infof("  📉 Open short: %s", decision.Symbol)
 	requestedPositionSize := decision.PositionSizeUSD

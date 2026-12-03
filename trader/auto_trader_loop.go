@@ -193,6 +193,25 @@ func (at *AutoTrader) runCycle() error {
 				record.AIRequestDurationMs, record.PromptTokens, record.CompletionTokens, record.TotalTokens))
 	}
 
+	// U51: persist the prompt-final tiers (the tiers the LLM
+	// actually saw) onto this cycle's signal records — the live
+	// recorder callback fires before the prompt exists, so the
+	// stamp lands here, after the decision call. Gated on the
+	// contract v3 flag like the rest of U51.
+	if at.config.StrategyConfig != nil &&
+		at.config.StrategyConfig.RiskControl.EffectiveLLMContractV3Mode() != store.DefaultLLMContractV3Mode &&
+		len(ctx.HunterV7PromptFinal) > 0 && at.store != nil {
+		stamps := make([]store.PromptFinalTierStamp, 0, len(ctx.HunterV7PromptFinal))
+		for _, f := range ctx.HunterV7PromptFinal {
+			stamps = append(stamps, store.PromptFinalTierStamp{Symbol: f.Symbol, SetupType: f.SetupType, Tier: f.Tier, Reason: f.TierReason})
+		}
+		if n, err := at.store.HunterV7Signal().ApplyPromptFinalTiers(int(at.cycleNumber), stamps); err != nil {
+			at.logInfof("  ⚠ [U51] prompt-final tier stamp failed: %v", err)
+		} else if n > 0 {
+			at.logInfof("  📝 [U51] prompt-final tiers stamped on %d signal record(s)", n)
+		}
+	}
+
 	// Save chain of thought, decisions, and input prompt even if there's an error (for debugging)
 	applyAIDecisionToRecord(record, aiDecision)
 

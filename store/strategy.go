@@ -156,6 +156,48 @@ func (rc RiskControlConfig) EffectiveBreakerV2Mode() string {
 	}
 }
 
+// DefaultRouterV2Mode is the U49 staging default: shadow.
+const DefaultRouterV2Mode = "shadow"
+
+// EffectiveRouterV2Mode reads RouterV2Mode.
+func (rc RiskControlConfig) EffectiveRouterV2Mode() string {
+	switch strings.ToLower(strings.TrimSpace(rc.RouterV2Mode)) {
+	case "enforce":
+		return "enforce"
+	case "off":
+		return "off"
+	default:
+		return DefaultRouterV2Mode
+	}
+}
+
+// DefaultGeometryContractMode is the U50 shipped default: the
+// compiler does not run until deliberately armed.
+const DefaultGeometryContractMode = "off"
+
+// EffectiveGeometryContractMode reads GeometryContractMode.
+func (rc RiskControlConfig) EffectiveGeometryContractMode() string {
+	switch strings.ToLower(strings.TrimSpace(rc.GeometryContractMode)) {
+	case "shadow", "enforce":
+		return strings.ToLower(strings.TrimSpace(rc.GeometryContractMode))
+	default:
+		return DefaultGeometryContractMode
+	}
+}
+
+// DefaultLLMContractV3Mode is the U51 shipped default.
+const DefaultLLMContractV3Mode = "off"
+
+// EffectiveLLMContractV3Mode reads LLMContractV3Mode.
+func (rc RiskControlConfig) EffectiveLLMContractV3Mode() string {
+	switch strings.ToLower(strings.TrimSpace(rc.LLMContractV3Mode)) {
+	case "shadow", "enforce":
+		return strings.ToLower(strings.TrimSpace(rc.LLMContractV3Mode))
+	default:
+		return DefaultLLMContractV3Mode
+	}
+}
+
 // EffectiveV7FallbackCloseGuardMode reads V7FallbackCloseGuardMode.
 func (rc RiskControlConfig) EffectiveV7FallbackCloseGuardMode() string {
 	switch strings.ToLower(strings.TrimSpace(rc.V7FallbackCloseGuardMode)) {
@@ -685,6 +727,30 @@ type RiskControlConfig struct {
 	// gate halts trading until the file is deliberately flipped.
 	RuntimeScopeGateEnabled bool   `json:"runtime_scope_gate_enabled,omitempty"`
 	RuntimeScopeFile        string `json:"runtime_scope_file,omitempty"`
+	// RiskV2CapsEnabled (U48) turns on the lowered risk caps
+	// (0.75% base / 1.0% standard / 1.25% hard top, 3% portfolio
+	// open-risk cap, margin soft gate, re-entry cooldowns). It is
+	// forced on while the runtime scope is LIVE_SHADOW or
+	// CANARY_LOCKED, regardless of this flag.
+	RiskV2CapsEnabled bool `json:"risk_v2_caps_enabled,omitempty"`
+	// RouterV2Mode (U49) selects the router v2 policy:
+	// "shadow" (default — verdicts computed and logged, legacy
+	// routing governs), "enforce" (v2 governs), "off".
+	RouterV2Mode string `json:"router_v2_mode,omitempty"`
+	// GeometryContractMode (U50) selects the geometry contract
+	// compiler: "off" (default — nothing runs), "shadow" (compile,
+	// log and freeze the PlanningSnapshot; the decision's own
+	// geometry governs), "enforce" (the compiled geometry binds
+	// the order; unbindable geometry blocks the open).
+	GeometryContractMode string `json:"geometry_contract_mode,omitempty"`
+	// LLMContractV3Mode (U51) selects the bounded adjudication
+	// contract for hunter v7: "off" (default — the legacy
+	// free-form decision grammar governs), "shadow" (verdicts
+	// parsed, validated and logged; legacy decisions govern),
+	// "enforce" (opens exist only as synthesized decisions from
+	// APPROVE/DOWNGRADE verdicts with code-owned geometry;
+	// position management is restricted to the reduce-only set).
+	LLMContractV3Mode string `json:"llm_contract_v3_mode,omitempty"`
 	// SetupGeometryOverrides overrides the per-setup backend RR relaxations
 	// (U6, F13); read through EffectiveV7SetupGeometryOverrides.
 	SetupGeometryOverrides map[string]V7SetupGeometryOverride `json:"setup_geometry_overrides,omitempty"`

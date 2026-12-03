@@ -174,6 +174,13 @@ func (at *AutoTrader) checkRuntimeScopeForAction(action string) error {
 	s := at.currentRuntimeScope()
 	switch action {
 	case "open_long", "open_short":
+		// U52: under LIVE_SHADOW the open flows through the whole
+		// gate chain and is converted to a shadow fill at the
+		// dispatch seam (placeOpenOrderWithLifecycle) — it never
+		// reaches the exchange.
+		if s.Mode == RuntimeScopeLiveShadow {
+			return nil
+		}
 		if !s.AllowsLiveOrders() {
 			return fmt.Errorf("⛔ [U47] runtime scope %s blocks live open %s (allow_live_exchange_orders=%v)", s.Mode, action, s.AllowLiveExchangeOrders)
 		}
