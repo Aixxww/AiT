@@ -1,9 +1,29 @@
 package kernel
 
 import (
+	"fmt"
+
 	"github.com/Aixxww/AiT/provider/local"
 	"github.com/Aixxww/AiT/store"
 )
+
+// routerV2Unified (U49) reports whether router v2 is in enforce
+// mode for this engine's strategy: Task-2 candidates are then
+// tiered by the native rules (unified routing).
+func (e *StrategyEngine) routerV2Unified() bool {
+	if e == nil || e.config == nil {
+		return false
+	}
+	return e.config.RiskControl.EffectiveRouterV2Mode() == local.RouterV2ModeEnforce
+}
+
+// routerV2RoomText formats a signal's U49 room verdict for logs.
+func routerV2RoomText(sig local.V7SignalOutput) string {
+	if !sig.RouterV2RoomOK {
+		return "n/a"
+	}
+	return fmt.Sprintf("%.2fR", sig.RouterV2Room)
+}
 
 // hunterV7RouterConfig is the single V7Config build (#95 §5.4.1). It was
 // duplicated in scoreFromSnapshot and the cold/test-run path; both now call
@@ -30,6 +50,10 @@ func (e *StrategyEngine) hunterV7RouterConfig() local.V7Config {
 		outcomeTags = coinSource.Hunter.V7OutcomeTags
 	}
 	v7cfg.FeeNetCostPct = store.EffectiveV7OutcomeTags(outcomeTags).FeeNetCostPct
+	// U49: router v2 mode from the strategy's risk controls.
+	if e.config != nil {
+		v7cfg.RouterV2Mode = e.config.RiskControl.EffectiveRouterV2Mode()
+	}
 	if coinSource.Hunter != nil && coinSource.Hunter.V7T2Enabled {
 		v7cfg.T2 = hunterV7T2ModuleConfig(coinSource.Hunter)
 		if e.v7T2Store == nil {
