@@ -559,13 +559,18 @@ func NewAutoTrader(config AutoTraderConfig, st *store.Store, userID string) (*Au
 		})
 
 		strategyEngine.SetV7CellStatsProvider(newV7CellStatsProvider(st))
-		strategyEngine.SetV7FamilyImpairmentProvider(newV7FamilyImpairmentProvider(st, func() bool {
+		strategyEngine.SetV7FamilyImpairmentProvider(newV7BreakerV2Provider(st, func() string {
+			if config.StrategyConfig == nil {
+				return store.DefaultBreakerV2Mode
+			}
+			return config.StrategyConfig.RiskControl.EffectiveBreakerV2Mode()
+		}, newV7FamilyImpairmentProvider(st, func() bool {
 			var hunterCfg *store.V7FamilyDemotionConfig
 			if config.StrategyConfig != nil && config.StrategyConfig.CoinSource.Hunter != nil {
 				hunterCfg = config.StrategyConfig.CoinSource.Hunter.V7FamilyDemotion
 			}
 			return *store.EffectiveV7FamilyDemotion(hunterCfg).Enabled
-		}))
+		})))
 	}
 
 	return &AutoTrader{

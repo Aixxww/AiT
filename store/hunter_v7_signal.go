@@ -16,15 +16,18 @@ type HunterV7SignalStore struct {
 
 // HunterV7SignalRecord is the GORM model for hunter_v7_signal_records.
 type HunterV7SignalRecord struct {
-	ID                int64      `gorm:"primaryKey;autoIncrement" json:"id"`
-	CycleNumber       int        `gorm:"column:cycle_number;not null;index:idx_v7sig_cycle" json:"cycle_number"`
-	Timestamp         time.Time  `gorm:"not null;index:idx_v7sig_ts,sort:desc" json:"timestamp"`
-	Symbol            string     `gorm:"column:symbol;not null;index:idx_v7sig_symbol" json:"symbol"`
-	Direction         string     `gorm:"column:direction;not null" json:"direction"`
-	SetupType         string     `gorm:"column:setup_type;not null;index:idx_v7sig_setup" json:"setup_type"`
-	Status            string     `gorm:"column:status;not null" json:"status"`
-	ExecutionQuality  string     `gorm:"column:execution_quality" json:"execution_quality"`
-	ExecutionTier     string     `gorm:"column:execution_tier" json:"execution_tier"`
+	ID               int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	CycleNumber      int       `gorm:"column:cycle_number;not null;index:idx_v7sig_cycle" json:"cycle_number"`
+	Timestamp        time.Time `gorm:"not null;index:idx_v7sig_ts,sort:desc" json:"timestamp"`
+	Symbol           string    `gorm:"column:symbol;not null;index:idx_v7sig_symbol" json:"symbol"`
+	Direction        string    `gorm:"column:direction;not null" json:"direction"`
+	SetupType        string    `gorm:"column:setup_type;not null;index:idx_v7sig_setup" json:"setup_type"`
+	Status           string    `gorm:"column:status;not null" json:"status"`
+	ExecutionQuality string    `gorm:"column:execution_quality" json:"execution_quality"`
+	ExecutionTier    string    `gorm:"column:execution_tier" json:"execution_tier"`
+	// EntryMode (U45) is the signal's V7EntryMode at persistence
+	// time; the breaker v2 cells key on it. Pre-U45 rows carry "".
+	EntryMode         string     `gorm:"column:entry_mode" json:"entry_mode"`
 	TierReason        string     `gorm:"column:tier_reason" json:"tier_reason"`
 	AIPriority        float64    `gorm:"column:ai_priority" json:"ai_priority"`
 	SetupScore        float64    `gorm:"column:setup_score" json:"setup_score"`

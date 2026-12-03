@@ -141,6 +141,21 @@ func (rc RiskControlConfig) EffectiveMicroPriceConsistencyMaxPct() float64 {
 // after observing shadow hits.
 const DefaultV7FallbackCloseGuardMode = "shadow"
 
+// DefaultBreakerV2Mode is the U45 staging default: shadow.
+const DefaultBreakerV2Mode = "shadow"
+
+// EffectiveBreakerV2Mode reads BreakerV2Mode.
+func (rc RiskControlConfig) EffectiveBreakerV2Mode() string {
+	switch strings.ToLower(strings.TrimSpace(rc.BreakerV2Mode)) {
+	case "enforce":
+		return "enforce"
+	case "off":
+		return "off"
+	default:
+		return DefaultBreakerV2Mode
+	}
+}
+
 // EffectiveV7FallbackCloseGuardMode reads V7FallbackCloseGuardMode.
 func (rc RiskControlConfig) EffectiveV7FallbackCloseGuardMode() string {
 	switch strings.ToLower(strings.TrimSpace(rc.V7FallbackCloseGuardMode)) {
@@ -653,6 +668,11 @@ type RiskControlConfig struct {
 	// would block, "enforce" blocks them, "off" disables the block.
 	// The U42 live-price recheck is not governed by this mode.
 	V7FallbackCloseGuardMode string `json:"v7_fallback_close_guard_mode,omitempty"`
+	// BreakerV2Mode (U45) stages the two-speed CUSUM cell breaker:
+	// "shadow" (default) logs the trips/freezes it would make,
+	// "enforce" lets a tripped or frozen cell mark its family
+	// impaired at the U34 seam, "off" disables evaluation.
+	BreakerV2Mode string `json:"breaker_v2_mode,omitempty"`
 	// SetupGeometryOverrides overrides the per-setup backend RR relaxations
 	// (U6, F13); read through EffectiveV7SetupGeometryOverrides.
 	SetupGeometryOverrides map[string]V7SetupGeometryOverride `json:"setup_geometry_overrides,omitempty"`
