@@ -20,6 +20,19 @@ const (
 	// counter-trend by regime_against_direction (U13).
 	V7BlockedReasonCounterTrendMarketOpenForbidden = "counter_trend_market_open_forbidden"
 
+	// V7BlockedReasonFallbackDataLLMClose is the U42 veto reason for
+	// LLM reduce actions (close / partial close / SL-TP update) taken
+	// on a cycle whose market data came from the CoinAnk fallback.
+	// Enforced only when the fallback close guard mode is "enforce";
+	// in "shadow" mode the same events are logged, never blocked.
+	V7BlockedReasonFallbackDataLLMClose = "fallback_data_llm_close_blocked"
+
+	// V7BlockedReasonLLMClosePriceDeviation is the U42 veto reason
+	// when the freshly fetched live price deviates from the price the
+	// LLM saw by more than the micro consistency bound, so the close
+	// decision was taken on a stale snapshot.
+	V7BlockedReasonLLMClosePriceDeviation = "llm_close_price_deviation"
+
 	// Stage values for HunterV7RegimeVetoRecord.Stage (same pattern as U1 RR
 	// verdict records, extended to execution-side vetoes).
 	V7RegimeVetoStageAssembly       = "assembly"

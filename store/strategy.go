@@ -136,6 +136,23 @@ func (rc RiskControlConfig) EffectiveMicroPriceConsistencyMaxPct() float64 {
 	return DefaultMicroPriceConsistencyMaxPct
 }
 
+// DefaultV7FallbackCloseGuardMode is the U42 staging default: shadow.
+// The fallback block only enforces once the operator flips the mode
+// after observing shadow hits.
+const DefaultV7FallbackCloseGuardMode = "shadow"
+
+// EffectiveV7FallbackCloseGuardMode reads V7FallbackCloseGuardMode.
+func (rc RiskControlConfig) EffectiveV7FallbackCloseGuardMode() string {
+	switch strings.ToLower(strings.TrimSpace(rc.V7FallbackCloseGuardMode)) {
+	case "enforce":
+		return "enforce"
+	case "off":
+		return "off"
+	default:
+		return DefaultV7FallbackCloseGuardMode
+	}
+}
+
 // DefaultT2MinStopLossPriceMovePct is the owner-approved starting value of
 // the Task-2 minimum stop distance (redesign plan U4/P2b minimal, OD-10).
 // It sits below the ~1.0% cluster of T2 structural stops; U0-D adopted no
@@ -631,6 +648,11 @@ type RiskControlConfig struct {
 	// limit: min(class drift, this) is the pre-U9 min(drift, 0.45) rule.
 	// 0 = DefaultMicroPriceConsistencyMaxPct.
 	MicroPriceConsistencyMaxPct float64 `json:"micro_price_consistency_max_pct,omitempty"`
+	// V7FallbackCloseGuardMode (U42) stages the fallback-data LLM
+	// reduce-action block: "shadow" (default) logs the actions it
+	// would block, "enforce" blocks them, "off" disables the block.
+	// The U42 live-price recheck is not governed by this mode.
+	V7FallbackCloseGuardMode string `json:"v7_fallback_close_guard_mode,omitempty"`
 	// SetupGeometryOverrides overrides the per-setup backend RR relaxations
 	// (U6, F13); read through EffectiveV7SetupGeometryOverrides.
 	SetupGeometryOverrides map[string]V7SetupGeometryOverride `json:"setup_geometry_overrides,omitempty"`
