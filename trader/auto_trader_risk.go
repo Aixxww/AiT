@@ -1055,6 +1055,22 @@ func decisionDriftReferencePrice(decision *kernel.Decision, fallback float64) fl
 	return fallback
 }
 
+// hunterV7MaxEntryDriftPct is the single source of the entry-drift
+// limit (U41): the per-class drift limit capped by the micro-refresh
+// consistency bound (the U9 rule). The micro-refresh preflight and
+// the conditional chase collar both take this value, so the two
+// gates can never disagree — pre-U41 a confirmation close could pass
+// the 0.35-of-stop chase collar (0.70% at a 2% stop) and then die at
+// the 0.45% drift gate, a dead zone that killed the AKE / H / LIGHT
+// fires at 0.497% / 0.55% / 0.583% past their triggers.
+func (at *AutoTrader) hunterV7MaxEntryDriftPct(decision *kernel.Decision) float64 {
+	maxDrift := at.microPriceConsistencyMaxPct()
+	if cfgDrift := at.decisionMaxEntryPriceDeviationPct(decision); cfgDrift > 0 && cfgDrift < maxDrift {
+		maxDrift = cfgDrift
+	}
+	return maxDrift
+}
+
 // microPriceConsistencyMaxPct is the micro-refresh price consistency bound
 // (U9, was the 0.45 literal).
 func (at *AutoTrader) microPriceConsistencyMaxPct() float64 {
@@ -1483,12 +1499,8 @@ func (at *AutoTrader) verifyHunterV7MicroRefresh(ctx *kernel.Context, decision *
 	consistencyMax := at.microPriceConsistencyMaxPct()
 	if referencePrice > 0 {
 		driftPct := math.Abs(book.ExecutablePrice-referencePrice) / referencePrice * 100
-		// U9: the per-class drift limit, capped by the consistency bound (the
-		// pre-U9 rule min(strategy drift, 0.45) at defaults).
-		maxDrift := consistencyMax
-		if cfgDrift := at.decisionMaxEntryPriceDeviationPct(decision); cfgDrift > 0 && cfgDrift < maxDrift {
-			maxDrift = cfgDrift
-		}
+		// U9/U41: the per-class drift limit from the single shared helper.
+		maxDrift := at.hunterV7MaxEntryDriftPct(decision)
 		if needsFreshBook && driftPct > maxDrift {
 			return false, fmt.Errorf("❌ [HUNTER V7 MICRO] %s %s blocked: executable price drift %.3f%% exceeds %.3f%% after micro-refresh (entry_drift)",
 				candidate.V7SetupType, decision.Symbol, driftPct, maxDrift)

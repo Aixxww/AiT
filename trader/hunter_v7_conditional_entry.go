@@ -718,12 +718,29 @@ func (at *AutoTrader) hunterV7ConfirmBar(p *hunterV7PendingEntry, tf string, lon
 // left the pending map (fired or collar-cancelled).
 func (at *AutoTrader) resolveHunterV7ConfirmFire(p *hunterV7PendingEntry, key, tf string, bar *datafetch.Kline, closeMs int64, fire *[]hunterV7PendingEntry) bool {
 	stopDist := math.Abs(p.Trigger - p.Invalidation)
-	if stopDist > 0 && math.Abs(bar.Close-p.Trigger) > hunterV7ChaseCollarStopFraction*stopDist {
-		delete(at.conditional.pending, key)
-		logger.Infof("  ✖ [HUNTER V7 CONDITIONAL] %s %s cancelled: chase collar — closed %s confirmation at %.8f ran %.0f%% of the stop distance past trigger %.8f (limit %.0f%%)",
-			p.Decision.Symbol, p.Side, tf, bar.Close, math.Abs(bar.Close-p.Trigger)/stopDist*100, p.Trigger, hunterV7ChaseCollarStopFraction*100)
-		at.closePendingEntryRecord(p, store.LifecycleStatusEntryCancelled, "chase collar: confirmation close too far past the trigger")
-		return true
+	if stopDist > 0 {
+		// U41: the chase collar and the micro-refresh entry-drift gate
+		// share one limit — the tighter of the 0.35-of-stop collar and
+		// the drift cap (hunterV7MaxEntryDriftPct, as a price distance
+		// from the trigger). Pre-U41 the two disagreed and closes in
+		// the dead zone between them (AKE 0.497%, H 0.55%, LIGHT
+		// 0.583% past trigger vs a 0.70% collar and a 0.45% cap) fired
+		// here and then died at the drift gate.
+		limit := hunterV7ChaseCollarStopFraction * stopDist
+		binding := "chase collar"
+		if driftPct := at.hunterV7MaxEntryDriftPct(&p.Decision); driftPct > 0 && p.Trigger > 0 {
+			if d := driftPct / 100 * p.Trigger; d < limit {
+				limit = d
+				binding = "entry-drift cap"
+			}
+		}
+		if math.Abs(bar.Close-p.Trigger) > limit {
+			delete(at.conditional.pending, key)
+			logger.Infof("  ✖ [HUNTER V7 CONDITIONAL] %s %s cancelled: chase collar — closed %s confirmation at %.8f ran %.0f%% of the stop distance past trigger %.8f (unified limit %.8f, binding: %s)",
+				p.Decision.Symbol, p.Side, tf, bar.Close, math.Abs(bar.Close-p.Trigger)/stopDist*100, p.Trigger, limit, binding)
+			at.closePendingEntryRecord(p, store.LifecycleStatusEntryCancelled, "chase collar: confirmation close too far past the trigger (unified U41 limit, binding: "+binding+")")
+			return true
+		}
 	}
 	delete(at.conditional.pending, key) // removed before sending: executes at most once
 	firedCopy := *p
