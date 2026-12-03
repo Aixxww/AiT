@@ -171,6 +171,33 @@ func (rc RiskControlConfig) EffectiveRouterV2Mode() string {
 	}
 }
 
+// DefaultGeometryContractMode is the U50 shipped default: the
+// compiler does not run until deliberately armed.
+const DefaultGeometryContractMode = "off"
+
+// EffectiveGeometryContractMode reads GeometryContractMode.
+func (rc RiskControlConfig) EffectiveGeometryContractMode() string {
+	switch strings.ToLower(strings.TrimSpace(rc.GeometryContractMode)) {
+	case "shadow", "enforce":
+		return strings.ToLower(strings.TrimSpace(rc.GeometryContractMode))
+	default:
+		return DefaultGeometryContractMode
+	}
+}
+
+// DefaultLLMContractV3Mode is the U51 shipped default.
+const DefaultLLMContractV3Mode = "off"
+
+// EffectiveLLMContractV3Mode reads LLMContractV3Mode.
+func (rc RiskControlConfig) EffectiveLLMContractV3Mode() string {
+	switch strings.ToLower(strings.TrimSpace(rc.LLMContractV3Mode)) {
+	case "shadow", "enforce":
+		return strings.ToLower(strings.TrimSpace(rc.LLMContractV3Mode))
+	default:
+		return DefaultLLMContractV3Mode
+	}
+}
+
 // EffectiveV7FallbackCloseGuardMode reads V7FallbackCloseGuardMode.
 func (rc RiskControlConfig) EffectiveV7FallbackCloseGuardMode() string {
 	switch strings.ToLower(strings.TrimSpace(rc.V7FallbackCloseGuardMode)) {
@@ -710,6 +737,20 @@ type RiskControlConfig struct {
 	// "shadow" (default — verdicts computed and logged, legacy
 	// routing governs), "enforce" (v2 governs), "off".
 	RouterV2Mode string `json:"router_v2_mode,omitempty"`
+	// GeometryContractMode (U50) selects the geometry contract
+	// compiler: "off" (default — nothing runs), "shadow" (compile,
+	// log and freeze the PlanningSnapshot; the decision's own
+	// geometry governs), "enforce" (the compiled geometry binds
+	// the order; unbindable geometry blocks the open).
+	GeometryContractMode string `json:"geometry_contract_mode,omitempty"`
+	// LLMContractV3Mode (U51) selects the bounded adjudication
+	// contract for hunter v7: "off" (default — the legacy
+	// free-form decision grammar governs), "shadow" (verdicts
+	// parsed, validated and logged; legacy decisions govern),
+	// "enforce" (opens exist only as synthesized decisions from
+	// APPROVE/DOWNGRADE verdicts with code-owned geometry;
+	// position management is restricted to the reduce-only set).
+	LLMContractV3Mode string `json:"llm_contract_v3_mode,omitempty"`
 	// SetupGeometryOverrides overrides the per-setup backend RR relaxations
 	// (U6, F13); read through EffectiveV7SetupGeometryOverrides.
 	SetupGeometryOverrides map[string]V7SetupGeometryOverride `json:"setup_geometry_overrides,omitempty"`

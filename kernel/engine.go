@@ -361,11 +361,17 @@ type Decision struct {
 	Reasoning                string  `json:"reasoning"`
 	BlockedReasonCode        string  `json:"blocked_reason_code,omitempty"`          // Structured wait reason enum (hunter_v7)
 	SelectedHunterV7SignalID string  `json:"selected_hunter_v7_signal_id,omitempty"` // Exact Hunter v7 signal selected for open.
-	SelectedHunterV7Tier     string  `json:"selected_hunter_v7_tier,omitempty"`
-	SelectedHunterV7Setup    string  `json:"selected_hunter_v7_setup,omitempty"`
-	BlockedSignalSymbol      string  `json:"blocked_signal_symbol,omitempty"`
-	EffectiveRRAfterCap      float64 `json:"effective_rr_after_cap,omitempty"`
-	SignalAgeMs              int64   `json:"signal_age_ms,omitempty"`
+	// HunterV7Verdict / HunterV7VerdictReason (U51) record the
+	// bounded-contract adjudication that produced this decision
+	// (APPROVE / DOWNGRADE + the model's reason code). Empty on
+	// legacy-grammar decisions.
+	HunterV7Verdict       string  `json:"hunter_v7_verdict,omitempty"`
+	HunterV7VerdictReason string  `json:"hunter_v7_verdict_reason,omitempty"`
+	SelectedHunterV7Tier  string  `json:"selected_hunter_v7_tier,omitempty"`
+	SelectedHunterV7Setup string  `json:"selected_hunter_v7_setup,omitempty"`
+	BlockedSignalSymbol   string  `json:"blocked_signal_symbol,omitempty"`
+	EffectiveRRAfterCap   float64 `json:"effective_rr_after_cap,omitempty"`
+	SignalAgeMs           int64   `json:"signal_age_ms,omitempty"`
 	// WhyThisCouldFail (#111 S3) is the model's one-sentence failure case for
 	// an open. Fail-soft: an unusable value decodes to "" and is stored as
 	// NULL (see decision_why_this_could_fail.go).

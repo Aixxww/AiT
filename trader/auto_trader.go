@@ -205,6 +205,7 @@ type AutoTrader struct {
 	lastContextPositionsAt time.Time
 	v7OutcomeTracker       *SignalOutcomeTracker
 	v7OutcomeCancel        context.CancelFunc
+	shadowWalker           *hunterV7ShadowWalker    // U52 live-shadow walker
 	conditional            hunterV7ConditionalState // U9 pending trigger entries
 	dailyLoss              dailyLossBreaker         // F08 daily-loss breaker state
 	openGate               *cycleOpenGate           // AUD-C3 opens of the response being executed (main loop only)
@@ -424,6 +425,7 @@ func NewAutoTrader(config AutoTraderConfig, st *store.Store, userID string) (*Au
 
 	// Set up Hunter v7 signal recorder for funnel attribution
 	var v7OutcomeTracker *SignalOutcomeTracker
+	var shadowWalker *hunterV7ShadowWalker
 	if st != nil && coinSrc.SourceType == "hunter_v7" {
 		var outcomeTags *store.V7OutcomeTagConfig
 		if coinSrc.Hunter != nil {
@@ -470,6 +472,14 @@ func NewAutoTrader(config AutoTraderConfig, st *store.Store, userID string) (*Au
 		v7OutcomeTracker.SetStrictBackfillSource(func(symbol string, from, to time.Time) []TrackedCandle {
 			return hunterV7BackfillCandles(v7BackfillFetcher, symbol, from, to)
 		})
+		// U52: the shadow walker reads the same native bars.
+		shadowWalker = &hunterV7ShadowWalker{
+			store: st,
+			bars: func(symbol string, from, to time.Time) []TrackedCandle {
+				return hunterV7BackfillCandles(v7BackfillFetcher, symbol, from, to)
+			},
+			feePct: func() float64 { return v7Tags.FeeNetCostPct },
+		}
 		v7OutcomeTracker.SetOutcomeCallback(func(outcome TrackedOutcome) {
 			if err := st.HunterV7Signal().UpdateTrackOutcome(outcome.RecordID, store.HunterV7SignalTrackUpdate{
 				Status:       string(outcome.Status),
@@ -606,6 +616,7 @@ func NewAutoTrader(config AutoTraderConfig, st *store.Store, userID string) (*Au
 		userID:                userID,
 		snapshotEngine:        snapEngine,
 		v7OutcomeTracker:      v7OutcomeTracker,
+		shadowWalker:          shadowWalker,
 	}, nil
 }
 
@@ -657,6 +668,9 @@ func (at *AutoTrader) Run() (err error) {
 		trackerCtx, trackerCancel := context.WithCancel(context.Background())
 		at.v7OutcomeCancel = trackerCancel
 		at.v7OutcomeTracker.Start(trackerCtx)
+		if at.shadowWalker != nil {
+			at.shadowWalker.Start(trackerCtx)
+		}
 		at.monitorWg.Add(1)
 		go func() {
 			defer at.monitorWg.Done()
