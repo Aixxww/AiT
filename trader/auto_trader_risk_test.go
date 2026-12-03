@@ -813,7 +813,12 @@ func TestHunterV7ExecutionGuardCanFreshConfirmStaleRiskWithOrderBook(t *testing.
 	}
 }
 
-func TestHunterV7ExecutionGuardRequiresSelectedSignalIDWhenCandidateHasID(t *testing.T) {
+// U40: a missing selected_hunter_v7_signal_id is backfilled when the
+// (symbol, direction) match in the cycle's candidate set is unique.
+// (Pre-U40 this fixture was the signal_contract_missing rejection
+// case; that rejection now survives only for ambiguous/no matches —
+// see the next test.)
+func TestHunterV7ExecutionGuardBackfillsUniqueSignalID(t *testing.T) {
 	at := testRiskAutoTrader()
 	at.config.StrategyConfig.CoinSource.SourceType = "hunter_v7"
 	ctx := &kernel.Context{
@@ -829,14 +834,48 @@ func TestHunterV7ExecutionGuardRequiresSelectedSignalIDWhenCandidateHasID(t *tes
 	}
 	decision := &kernel.Decision{Symbol: "IDUSDT", Action: "open_long", Price: 1, PositionSizeUSD: 50, Leverage: 5}
 
-	err := at.validateHunterV7ExecutionGuard(ctx, decision)
-	if err == nil || !strings.Contains(err.Error(), "signal_contract_missing") {
-		t.Fatalf("expected missing signal id rejection, got: %v", err)
+	if err := at.validateHunterV7ExecutionGuard(ctx, decision); err != nil {
+		t.Fatalf("expected unique-match backfill to pass contract guard: %v", err)
+	}
+	if decision.SelectedHunterV7SignalID != "42|IDUSDT|LONG|trend_breakout_long" {
+		t.Fatalf("expected backfilled signal id, got %q", decision.SelectedHunterV7SignalID)
 	}
 
 	decision.SelectedHunterV7SignalID = "42|IDUSDT|LONG|trend_breakout_long"
 	if err := at.validateHunterV7ExecutionGuard(ctx, decision); err != nil {
 		t.Fatalf("expected selected signal id to pass contract guard: %v", err)
+	}
+}
+
+func TestHunterV7ExecutionGuardAmbiguousSignalIDStillRejected(t *testing.T) {
+	at := testRiskAutoTrader()
+	at.config.StrategyConfig.CoinSource.SourceType = "hunter_v7"
+	ctx := &kernel.Context{
+		CandidateCoins: []kernel.CandidateCoin{
+			{
+				Symbol:       "IDUSDT",
+				Direction:    "LONG",
+				V7SignalID:   "42|IDUSDT|LONG|trend_breakout_long",
+				V7SetupType:  "trend_breakout_long",
+				V7Confidence: "B",
+			},
+			{
+				Symbol:       "IDUSDT",
+				Direction:    "LONG",
+				V7SignalID:   "43|IDUSDT|LONG|momentum_continuation_long",
+				V7SetupType:  "momentum_continuation_long",
+				V7Confidence: "B",
+			},
+		},
+	}
+	decision := &kernel.Decision{Symbol: "IDUSDT", Action: "open_long", Price: 1, PositionSizeUSD: 50, Leverage: 5}
+
+	err := at.validateHunterV7ExecutionGuard(ctx, decision)
+	if err == nil || !strings.Contains(err.Error(), "signal_contract_missing") {
+		t.Fatalf("expected ambiguous missing signal id rejection, got: %v", err)
+	}
+	if decision.SelectedHunterV7SignalID != "" {
+		t.Fatalf("ambiguous match must not backfill, got %q", decision.SelectedHunterV7SignalID)
 	}
 }
 

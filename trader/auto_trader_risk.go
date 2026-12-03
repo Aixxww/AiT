@@ -1927,6 +1927,7 @@ func (at *AutoTrader) evaluateHunterV7ExecutionGuardInternal(ctx *kernel.Context
 		}
 	}
 
+	backfillHunterV7SignalID(ctx, candidate, decision) // U40
 	if err := validateHunterV7DecisionSignalContract(candidate, decision); err != nil {
 		return hunterV7GuardOutcome{Err: err, Candidate: candidate}
 	}
@@ -2472,6 +2473,53 @@ func validateHunterV7EntryZone(candidate *kernel.CandidateCoin, decision *kernel
 
 func hunterV7ConfirmationCanBeSatisfiedByRefresh(code string) bool {
 	return local.V7ConfirmRefreshSatisfiable(code)
+}
+
+// backfillHunterV7SignalID (U40): when the LLM omitted
+// selected_hunter_v7_signal_id, recover it from the cycle's candidate
+// set iff exactly one ID-bearing candidate matches the decision's
+// (symbol, direction) AND that candidate is the one the guard already
+// resolved. Zero or multiple matches leave the field empty and the
+// contract validator rejects with signal_contract_missing, exactly as
+// before. (Root cause of the AKE rejection: a correct open died
+// because the model left the ID blank although the candidate set
+// identified the signal unambiguously.)
+func backfillHunterV7SignalID(ctx *kernel.Context, candidate *kernel.CandidateCoin, decision *kernel.Decision) bool {
+	if ctx == nil || candidate == nil || decision == nil {
+		return false
+	}
+	if strings.TrimSpace(decision.SelectedHunterV7SignalID) != "" || candidate.V7SignalID == "" {
+		return false
+	}
+	wantDirection := ""
+	if decision.Action == "open_long" {
+		wantDirection = "LONG"
+	} else if decision.Action == "open_short" {
+		wantDirection = "SHORT"
+	}
+	matches := 0
+	uniqueID := ""
+	for i := range ctx.CandidateCoins {
+		c := &ctx.CandidateCoins[i]
+		if c.V7SignalID == "" {
+			continue
+		}
+		if !strings.EqualFold(c.Symbol, decision.Symbol) {
+			continue
+		}
+		if wantDirection != "" && c.Direction != "" && !strings.EqualFold(c.Direction, wantDirection) {
+			continue
+		}
+		matches++
+		uniqueID = c.V7SignalID
+	}
+	if matches != 1 || uniqueID != candidate.V7SignalID {
+		return false
+	}
+	decision.SelectedHunterV7SignalID = uniqueID
+	logger.Infof("  ↩ [HUNTER V7 U40] %s %s: backfilled selected_hunter_v7_signal_id %q from the unique (symbol,direction) candidate match",
+		decision.Symbol, decision.Action, uniqueID)
+	return true
 }
 
 func validateHunterV7DecisionSignalContract(candidate *kernel.CandidateCoin, decision *kernel.Decision) error {

@@ -446,6 +446,7 @@ func (at *AutoTrader) evaluateHunterV7LLMTriggerHardBlocks(ctx *kernel.Context, 
 				candidate.V7SetupType, decision.Symbol, decision.Confidence, store.V7CounterTrendMinConfidence)
 		}
 	}
+	backfillHunterV7SignalID(ctx, candidate, decision) // U40
 	if err := validateHunterV7DecisionSignalContract(candidate, decision); err != nil {
 		return candidate, err
 	}
