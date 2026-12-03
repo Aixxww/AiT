@@ -74,6 +74,11 @@ func (at *AutoTrader) freshOpenExecutionPrice(symbol, side string) (float64, boo
 
 // executeDecisionWithRecord executes AI decision and records detailed information
 func (at *AutoTrader) executeDecisionWithRecord(ctx *kernel.Context, decision *kernel.Decision, actionRecord *store.DecisionAction) error {
+	// U47 order-adapter checkpoint: the runtime scope is the last
+	// line of defense before any exchange dispatch.
+	if err := at.checkRuntimeScopeForAction(decision.Action); err != nil {
+		return err
+	}
 	// U42: LLM reduce actions are guarded against fallback-sourced
 	// snapshots and stale decision prices before they dispatch.
 	if err := at.guardHunterV7LLMReduceAction(ctx, decision, actionRecord); err != nil {
@@ -87,6 +92,11 @@ func (at *AutoTrader) executeDecisionWithRecord(ctx *kernel.Context, decision *k
 		}
 		// F08: no pending entry is registered while the breaker blocks.
 		if err := at.enforceDailyLossBreaker(decision.Symbol, decision.Action); err != nil {
+			return err
+		}
+		// U48: risk caps v2 open gates (cooldowns, margin soft
+		// gate, near-limit A-grade-only, portfolio open-risk cap).
+		if err := at.enforceRiskV2OpenGates(ctx, decision); err != nil {
 			return err
 		}
 		// U9: an open on a conditional candidate becomes a pending entry.
@@ -206,6 +216,16 @@ func (at *AutoTrader) executeOpenLongWithRecord(ctx *kernel.Context, decision *k
 	// F08: also covers conditional fills, which call this directly.
 	if err := at.enforceDailyLossBreaker(decision.Symbol, decision.Action); err != nil {
 		return err
+	}
+	// U50: geometry contract — compile and (under enforce) bind
+	// before any sizing/repair below consumes the geometry. This
+	// funnel covers conditional fills too, like F08 above.
+	if at.isHunterV7Strategy() && ctx != nil {
+		if cand := hunterV7CandidateForDecision(ctx, decision); cand != nil {
+			if at.applyGeometryContract(ctx, decision, cand, actionRecord) {
+				return fmt.Errorf("❌ [U50] %s %s blocked: geometry contract could not bind a tradable geometry (%s)", decision.Symbol, decision.Action, store.V7BlockedReasonGeometryContract)
+			}
+		}
 	}
 	logger.Infof("  📈 Open long: %s", decision.Symbol)
 	requestedPositionSize := decision.PositionSizeUSD
@@ -363,6 +383,14 @@ func (at *AutoTrader) executeOpenShortWithRecord(ctx *kernel.Context, decision *
 	// F08: also covers conditional fills, which call this directly.
 	if err := at.enforceDailyLossBreaker(decision.Symbol, decision.Action); err != nil {
 		return err
+	}
+	// U50: geometry contract — see executeOpenLongWithRecord.
+	if at.isHunterV7Strategy() && ctx != nil {
+		if cand := hunterV7CandidateForDecision(ctx, decision); cand != nil {
+			if at.applyGeometryContract(ctx, decision, cand, actionRecord) {
+				return fmt.Errorf("❌ [U50] %s %s blocked: geometry contract could not bind a tradable geometry (%s)", decision.Symbol, decision.Action, store.V7BlockedReasonGeometryContract)
+			}
+		}
 	}
 	logger.Infof("  📉 Open short: %s", decision.Symbol)
 	requestedPositionSize := decision.PositionSizeUSD
