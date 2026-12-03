@@ -685,6 +685,12 @@ type RiskControlConfig struct {
 	// gate halts trading until the file is deliberately flipped.
 	RuntimeScopeGateEnabled bool   `json:"runtime_scope_gate_enabled,omitempty"`
 	RuntimeScopeFile        string `json:"runtime_scope_file,omitempty"`
+	// RiskV2CapsEnabled (U48) turns on the lowered risk caps
+	// (0.75% base / 1.0% standard / 1.25% hard top, 3% portfolio
+	// open-risk cap, margin soft gate, re-entry cooldowns). It is
+	// forced on while the runtime scope is LIVE_SHADOW or
+	// CANARY_LOCKED, regardless of this flag.
+	RiskV2CapsEnabled bool `json:"risk_v2_caps_enabled,omitempty"`
 	// SetupGeometryOverrides overrides the per-setup backend RR relaxations
 	// (U6, F13); read through EffectiveV7SetupGeometryOverrides.
 	SetupGeometryOverrides map[string]V7SetupGeometryOverride `json:"setup_geometry_overrides,omitempty"`

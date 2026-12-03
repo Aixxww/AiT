@@ -94,6 +94,11 @@ func (at *AutoTrader) executeDecisionWithRecord(ctx *kernel.Context, decision *k
 		if err := at.enforceDailyLossBreaker(decision.Symbol, decision.Action); err != nil {
 			return err
 		}
+		// U48: risk caps v2 open gates (cooldowns, margin soft
+		// gate, near-limit A-grade-only, portfolio open-risk cap).
+		if err := at.enforceRiskV2OpenGates(ctx, decision); err != nil {
+			return err
+		}
 		// U9: an open on a conditional candidate becomes a pending entry.
 		if decision.HunterV7ConditionalEntry {
 			return at.registerHunterV7ConditionalEntry(ctx, decision, side, actionRecord, time.Now())
