@@ -552,6 +552,7 @@ type StrategyEngine struct {
 	v7RRVerdictRecorder        HunterV7RRVerdictRecorder        // optional callback for infeasible-RR verdict diagnostics
 	v7CellStatsProvider        HunterV7CellStatsProvider        // optional U28 cell base-rate provider for the LLM payload
 	v7FamilyImpairmentProvider HunterV7FamilyImpairmentProvider // optional U34 family impairment provider (tier demotion)
+	v7GeometryShadowProvider   HunterV7GeometryShadowProvider   // optional U46 geometry+EV shadow telemetry (observes only)
 	v7RegimeVetoRecorder       HunterV7RegimeVetoRecorder       // optional callback for U13 counter-trend market-open veto diagnostics
 	v7ExpectedR                hunterV7ERState                  // U7 shadow E[R] calibration (nil = none)
 	v7CycleCounter             int                              // incremented each scoring call for recorder

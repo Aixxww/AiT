@@ -559,6 +559,9 @@ func NewAutoTrader(config AutoTraderConfig, st *store.Store, userID string) (*Au
 		})
 
 		strategyEngine.SetV7CellStatsProvider(newV7CellStatsProvider(st))
+		strategyEngine.SetV7GeometryShadowProvider(newV7GeometryShadowProvider(st, func() bool {
+			return config.StrategyConfig == nil || !config.StrategyConfig.RiskControl.GeometryEVShadowDisabled
+		}))
 		strategyEngine.SetV7FamilyImpairmentProvider(newV7BreakerV2Provider(st, func() string {
 			if config.StrategyConfig == nil {
 				return store.DefaultBreakerV2Mode

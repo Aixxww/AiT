@@ -954,6 +954,7 @@ func (e *StrategyEngine) hunterV7PromptItems(ctx *Context, positionSymbols map[s
 		hunterV7SyncExtensionConditionalStamp(&coin, geometry)
 		hunterV7ApplyExtensionLevels(&coin)
 		e.hunterV7ApplyCellStats(&coin)
+		e.hunterV7ApplyGeometryShadow(&coin, data)
 		// U13: record prompt-final counter-trend market-open veto verdict for
 		// open-reviewable non-stamped candidates (same stage+reason pattern as
 		// U1 RR verdicts). Absent/unknown markers are treated as non-counter-trend

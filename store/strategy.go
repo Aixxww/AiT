@@ -673,6 +673,10 @@ type RiskControlConfig struct {
 	// "enforce" lets a tripped or frozen cell mark its family
 	// impaired at the U34 seam, "off" disables evaluation.
 	BreakerV2Mode string `json:"breaker_v2_mode,omitempty"`
+	// GeometryEVShadowDisabled (U46) turns off the geometry + EV
+	// shadow telemetry hook. The telemetry is inert (log-only), so
+	// it defaults to enabled; the switch exists as a kill lever.
+	GeometryEVShadowDisabled bool `json:"geometry_ev_shadow_disabled,omitempty"`
 	// SetupGeometryOverrides overrides the per-setup backend RR relaxations
 	// (U6, F13); read through EffectiveV7SetupGeometryOverrides.
 	SetupGeometryOverrides map[string]V7SetupGeometryOverride `json:"setup_geometry_overrides,omitempty"`
