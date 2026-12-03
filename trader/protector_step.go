@@ -44,6 +44,13 @@ func (at *AutoTrader) protectPosition(e *protectorEngine, o protectorObs) protec
 	pos := state.protectorPos(o.Side, o.Leverage)
 	at.logProtectorLevels(e, state, o, pos)
 
+	// U43: R-ladder mode owns the step (decision + resting stop) for
+	// positions with a planned stop. Flag off — or no planned stop —
+	// the legacy path below runs exactly as before.
+	if e.cfg.RLadderEnabled && pos.StopFrac > 0 {
+		return at.protectPositionRLadder(e, o, state, pos, cur, move)
+	}
+
 	if err := at.updateDynamicProtectionStopAt(e, o.Symbol, o.Side, o.Qty, o.Entry, o.Mark, o.Leverage, state, o.Now); err != nil {
 		if errors.Is(err, errProtectionEmergencyClosed) {
 			logger.Errorf("🚨 Dynamic protection stop update emergency-closed %s %s: %v", o.Symbol, o.Side, err)
