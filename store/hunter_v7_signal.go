@@ -280,6 +280,36 @@ func (s *HunterV7SignalStore) UpdateTrackOutcome(recordID int64, update HunterV7
 	return s.db.Model(&HunterV7SignalRecord{}).Where("id = ?", recordID).Updates(values).Error
 }
 
+// PromptFinalTierStamp is one candidate's prompt-final tier for
+// the live persistence path (U51): the tier the LLM actually saw,
+// as opposed to the assembly tier stored at record creation.
+type PromptFinalTierStamp struct {
+	Symbol    string
+	SetupType string
+	Tier      string
+	Reason    string
+}
+
+// ApplyPromptFinalTiers stamps prompt-final tiers onto a cycle's
+// already-persisted signal records, matched by (cycle, symbol,
+// setup). Returns the number of rows updated.
+func (s *HunterV7SignalStore) ApplyPromptFinalTiers(cycleNumber int, finals []PromptFinalTierStamp) (int, error) {
+	updated := 0
+	for _, f := range finals {
+		res := s.db.Model(&HunterV7SignalRecord{}).
+			Where("cycle_number = ? AND symbol = ? AND setup_type = ?", cycleNumber, f.Symbol, f.SetupType).
+			Updates(map[string]interface{}{
+				"prompt_final_tier":        f.Tier,
+				"prompt_final_tier_reason": f.Reason,
+			})
+		if res.Error != nil {
+			return updated, res.Error
+		}
+		updated += int(res.RowsAffected)
+	}
+	return updated, nil
+}
+
 // GeometryContractSnapshot is the U50 PlanningSnapshot: the
 // geometry the contract compiler bound at the execution seam.
 type GeometryContractSnapshot struct {
