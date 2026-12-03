@@ -231,6 +231,10 @@ func (e *StrategyEngine) BuildSystemPrompt(accountEquity float64, variant string
 	}
 	if strings.EqualFold(e.config.CoinSource.SourceType, "hunter_v7") {
 		e.writeHunterV7ExecutionPreflightPrompt(&sb)
+		// U51: bounded adjudication contract v3 instructions.
+		if e.config.RiskControl.EffectiveLLMContractV3Mode() != store.DefaultLLMContractV3Mode {
+			sb.WriteString(LLMContractV3SystemBlock())
+		}
 	}
 
 	return sb.String()
@@ -697,6 +701,13 @@ func (e *StrategyEngine) BuildUserPrompt(ctx *Context) string {
 
 	// #157: strategy-configured external data sources.
 	sb.WriteString(formatExternalDataSection(ctx.ExternalData))
+
+	// U51: adjudication queue (contract v3) — the only candidates
+	// the model may open, and only via verdicts.
+	if e.config != nil && strings.EqualFold(e.config.CoinSource.SourceType, "hunter_v7") &&
+		e.config.RiskControl.EffectiveLLMContractV3Mode() != store.DefaultLLMContractV3Mode {
+		sb.WriteString(LLMContractV3QueueText(ctx))
+	}
 
 	sb.WriteString("---\n\n")
 	sb.WriteString("Now output a concise decision audit and the decision JSON.\n")
