@@ -97,7 +97,13 @@ type HunterV7SignalRecord struct {
 	FeeNetR                  *float64 `gorm:"column:fee_net_r" json:"fee_net_r,omitempty"`
 	FeeNetOutcome            string   `gorm:"column:fee_net_outcome" json:"fee_net_outcome,omitempty"`
 	FeeNetEntry              float64  `gorm:"column:fee_net_entry" json:"fee_net_entry,omitempty"`
-	OutcomeSource            string   `gorm:"column:outcome_source;index:idx_v7sig_outcome_source" json:"outcome_source"`
+	// U44 strict scoreboard: the same OD-2 walk over native 1m bars
+	// only. Learning reads COALESCE(strict, legacy) and excludes
+	// tainted rows (decision data came from the CoinAnk fallback).
+	StrictFeeNetR       *float64 `gorm:"column:strict_fee_net_r" json:"strict_fee_net_r,omitempty"`
+	StrictFeeNetOutcome string   `gorm:"column:strict_fee_net_outcome" json:"strict_fee_net_outcome,omitempty"`
+	TaintedForLearning  bool     `gorm:"column:tainted_for_learning" json:"tainted_for_learning,omitempty"`
+	OutcomeSource       string   `gorm:"column:outcome_source;index:idx_v7sig_outcome_source" json:"outcome_source"`
 	// U7 shadow E[R] (plan §2.4): logged, never gating. NULL when no
 	// calibration was available for the record.
 	ExpectedR      *float64 `gorm:"column:expected_r" json:"expected_r,omitempty"`
@@ -161,6 +167,11 @@ type HunterV7SignalTrackUpdate struct {
 	FeeNetR         *float64
 	FeeNetEntry     float64
 	DriftAtEntryPct *float64
+	// U44 strict walk. StrictFeeNetOutcome "" leaves the strict
+	// columns untouched; TaintedForLearning only ever sets the flag.
+	StrictFeeNetOutcome string
+	StrictFeeNetR       *float64
+	TaintedForLearning  bool
 }
 
 // HunterV7OutcomeWindowStats summarizes terminal tracking outcomes in a time window.
@@ -243,6 +254,13 @@ func (s *HunterV7SignalStore) UpdateTrackOutcome(recordID int64, update HunterV7
 		values["fee_net_r"] = update.FeeNetR
 		values["fee_net_entry"] = update.FeeNetEntry
 		values["drift_at_entry_pct"] = update.DriftAtEntryPct
+	}
+	if update.StrictFeeNetOutcome != "" {
+		values["strict_fee_net_outcome"] = update.StrictFeeNetOutcome
+		values["strict_fee_net_r"] = update.StrictFeeNetR
+	}
+	if update.TaintedForLearning {
+		values["tainted_for_learning"] = true
 	}
 	return s.db.Model(&HunterV7SignalRecord{}).Where("id = ?", recordID).Updates(values).Error
 }

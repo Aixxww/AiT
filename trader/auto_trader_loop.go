@@ -88,6 +88,21 @@ func (at *AutoTrader) runCycle() error {
 		record.ExecutionLog = append(record.ExecutionLog, fmt.Sprintf("⚠️ Trading context degraded: %s", reason))
 	}
 
+	// U44: taint this cycle's signal tracks whose decision data fell
+	// back to CoinAnk (U42 provenance stamps), so the strict
+	// scoreboard's learning reads exclude them.
+	if at.v7OutcomeTracker != nil {
+		fallback := map[string]bool{}
+		for sym, md := range ctx.MarketDataMap {
+			if md != nil && md.HasFallbackTimeframe() {
+				fallback[sym] = true
+			}
+		}
+		if len(fallback) > 0 {
+			at.v7OutcomeTracker.MarkTainted(fallback, startedAt)
+		}
+	}
+
 	// Save equity snapshot independently (decoupled from AI decision, used for drawing profit curve)
 	// NOTE: Must be called BEFORE candidate coins check to ensure equity is always recorded
 	at.saveEquitySnapshot(ctx)

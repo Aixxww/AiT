@@ -462,6 +462,12 @@ func NewAutoTrader(config AutoTraderConfig, st *store.Store, userID string) (*Au
 		v7OutcomeTracker.SetCandleBackfillSource(func(symbol string, from, to time.Time) []TrackedCandle {
 			return hunterV7BackfillCandles(v7BackfillFetcher, symbol, from, to)
 		})
+		// U44: the strict scoreboard walk reads the same native bars
+		// through its own source slot (throttled independently of the
+		// legacy gap-fill contract).
+		v7OutcomeTracker.SetStrictBackfillSource(func(symbol string, from, to time.Time) []TrackedCandle {
+			return hunterV7BackfillCandles(v7BackfillFetcher, symbol, from, to)
+		})
 		v7OutcomeTracker.SetOutcomeCallback(func(outcome TrackedOutcome) {
 			if err := st.HunterV7Signal().UpdateTrackOutcome(outcome.RecordID, store.HunterV7SignalTrackUpdate{
 				Status:       string(outcome.Status),
@@ -483,6 +489,10 @@ func NewAutoTrader(config AutoTraderConfig, st *store.Store, userID string) (*Au
 				FeeNetR:         outcome.FeeNetR,
 				FeeNetEntry:     outcome.FeeNetEntry,
 				DriftAtEntryPct: outcome.DriftAtEntryPct,
+
+				StrictFeeNetOutcome: outcome.StrictFeeNetOutcome,
+				StrictFeeNetR:       outcome.StrictFeeNetR,
+				TaintedForLearning:  outcome.TaintedForLearning,
 			}); err != nil {
 				logger.Warnf("⚠️ [%s] Failed to update V7 tracking outcome: %v", config.Name, err)
 			}
@@ -854,6 +864,7 @@ func hunterV7TrackedCandlesSince(snapshotEngine *kernel.SnapshotEngine, symbol s
 			Low:    k.Low,
 			Close:  closePrice,
 			Volume: k.Volume,
+			Source: TrackedCandleSourceSnapshot,
 		})
 	}
 	return out
@@ -896,6 +907,7 @@ func hunterV7BackfillCandles(fetcher *datafetch.DataFetcher, symbol string, from
 			Low:    k.Low,
 			Close:  k.Close,
 			Volume: k.Volume,
+			Source: TrackedCandleSourceBackfill,
 		})
 	}
 	return out
