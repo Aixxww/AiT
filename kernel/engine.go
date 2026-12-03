@@ -773,6 +773,16 @@ func (e *StrategyEngine) scoreFromSnapshot(snap *datafetch.Snapshot) ([]Candidat
 	case "hunter_v7":
 		v7cfg := e.hunterV7RouterConfig() // #95: one resolver-backed build
 		v7Result := local.ScoreHunterV7Detailed(snap, v7cfg)
+		// U49 shadow telemetry: log the signals router v2 would
+		// have demoted, while legacy routing still governs.
+		if v7cfg.EffectiveRouterV2Mode() == local.RouterV2ModeShadow {
+			for _, sig := range v7Result.Signals {
+				if sig.RouterV2Stretched {
+					logger.Infof("🧪 [U49-SHADOW] %s %s would demote to COND_PULLBACK (%s) room=%s",
+						sig.Symbol, sig.SetupType, strings.Join(sig.RouterV2Reasons, ","), routerV2RoomText(sig))
+				}
+			}
+		}
 		signals := v7Result.Signals
 		candidates = e.hunterV7SignalsToCandidateCoins(signals, coinSource.HunterDirection)
 		// Record raw v7 signals for funnel attribution if recorder is set
@@ -812,7 +822,7 @@ func (e *StrategyEngine) scoreFromSnapshot(snap *datafetch.Snapshot) ([]Candidat
 // hunterV7SignalsToCandidateCoins converts Hunter v7 structured signals into
 // CandidateCoin while preserving the rich signal context for the AI prompt.
 func (e *StrategyEngine) hunterV7SignalsToCandidateCoins(signals []local.V7SignalOutput, direction string) []CandidateCoin {
-	cands := AssembleHunterV7CandidateCoins(signals, direction, e.hunterV7ExecutionGeometry())
+	cands := assembleHunterV7CandidateCoinsMode(signals, direction, e.hunterV7ExecutionGeometry(), e.routerV2Unified())
 	now := time.Now().UTC()
 	e.recordV7RRVerdicts(cands, HunterV7RRVerdictStageAssembly, e.v7RecordCycle(e.v7CycleCounter), now)
 	e.recordV7RegimeVetoVerdicts(cands, store.V7RegimeVetoStageAssembly, e.v7RecordCycle(e.v7CycleCounter), now)
@@ -827,6 +837,12 @@ func (e *StrategyEngine) hunterV7SignalsToCandidateCoins(signals []local.V7Signa
 // exported so offline tooling (cmd/hunter_v7_validate) sees exactly what the
 // live engine would build instead of maintaining a hand copy (U5.3).
 func AssembleHunterV7CandidateCoins(signals []local.V7SignalOutput, direction string, geometry HunterV7ExecutionGeometry) []CandidateCoin {
+	return assembleHunterV7CandidateCoinsMode(signals, direction, geometry, false)
+}
+
+// assembleHunterV7CandidateCoinsMode: unified=true (U49 router v2
+// enforce) tiers Task-2 candidates by the native rules.
+func assembleHunterV7CandidateCoinsMode(signals []local.V7SignalOutput, direction string, geometry HunterV7ExecutionGeometry, unified bool) []CandidateCoin {
 	var candidates []CandidateCoin
 	for _, sig := range signals {
 		if sig.Direction == "" {
@@ -911,7 +927,7 @@ func AssembleHunterV7CandidateCoins(signals []local.V7SignalOutput, direction st
 		hunterV7StampCandidateRisk(&cc, geometry)
 		assemblyGeom := geometry
 		assemblyGeom.allowAssemblyReboundPromotion = true
-		cc.V7ExecutionTier, cc.V7TierReason = classifyHunterV7CandidateTierWithGeometry(cc, assemblyGeom)
+		cc.V7ExecutionTier, cc.V7TierReason = classifyHunterV7CandidateTierWithGeometryMode(cc, assemblyGeom, unified)
 		if isHunterV7RRInfeasibleReason(cc.V7TierReason) {
 			rec := buildHunterV7RRVerdictRecord(cc, geometry, cc.V7TierReason, HunterV7RRVerdictStageAssembly, 0, time.Time{})
 			cc.V7RRVerdict = &rec
@@ -1062,8 +1078,16 @@ const hunterV7T2MaxTier = "REVIEWABLE"
 // OD-11 T2 cap (EXECUTABLE -> REVIEWABLE), then the U6a class admission cap:
 // a shadow_only class never rises above WATCH.
 func classifyHunterV7CandidateTierWithGeometry(coin CandidateCoin, geometry HunterV7ExecutionGeometry) (string, string) {
-	tier, reason := classifyHunterV7CandidateTierRules(coin, geometry)
-	if coin.V7Stack == local.V7StackT2 && tier == "EXECUTABLE" {
+	return classifyHunterV7CandidateTierWithGeometryMode(coin, geometry, false)
+}
+
+// classifyHunterV7CandidateTierWithGeometryMode is the U49-aware
+// form: with unified=true (router v2 enforce), Task-2 candidates
+// are tiered by the native rules — no T2 tier rule, no
+// confirmation-wait exemption, no T2 EXECUTABLE cap.
+func classifyHunterV7CandidateTierWithGeometryMode(coin CandidateCoin, geometry HunterV7ExecutionGeometry, unified bool) (string, string) {
+	tier, reason := classifyHunterV7CandidateTierRulesMode(coin, geometry, unified)
+	if !unified && coin.V7Stack == local.V7StackT2 && tier == "EXECUTABLE" {
 		tier, reason = hunterV7T2MaxTier, "t2_tier_cap_reviewable"
 	}
 	// U18b: the generic fallback classifier's tier ceiling is REVIEWABLE.
@@ -1134,8 +1158,16 @@ func hunterV7TakerDataMissing(coin CandidateCoin) bool {
 //     (its verdict with missing data assumed passing is EXECUTABLE or
 //     REVIEWABLE) is REVIEWABLE: the demotion target, at best.
 func classifyHunterV7CandidateTierRules(coin CandidateCoin, geometry HunterV7ExecutionGeometry) (string, string) {
+	return classifyHunterV7CandidateTierRulesMode(coin, geometry, false)
+}
+
+// classifyHunterV7CandidateTierRulesMode: with unified=true (U49
+// router v2 enforce) the Task-2 exemptions below are skipped —
+// T2 candidates take the required-confirmation wait and the
+// native tier rules like every other candidate.
+func classifyHunterV7CandidateTierRulesMode(coin CandidateCoin, geometry HunterV7ExecutionGeometry, unified bool) (string, string) {
 	coin.v7AssumeMissingDataPasses = false
-	tier, reason := hunterV7TierRulesEval(coin, geometry)
+	tier, reason := hunterV7TierRulesEvalMode(coin, geometry, unified)
 	takerMissing := hunterV7TakerDataMissing(coin)
 	liquidityMissing := coin.V7LiquidityScore <= 0
 	if coin.V7SetupType == "" || (!takerMissing && !liquidityMissing) {
@@ -1156,13 +1188,19 @@ func classifyHunterV7CandidateTierRules(coin CandidateCoin, geometry HunterV7Exe
 	}
 	optimistic := coin
 	optimistic.v7AssumeMissingDataPasses = true
-	if ot, _ := hunterV7TierRulesEval(optimistic, geometry); ot == "EXECUTABLE" || ot == "REVIEWABLE" {
+	if ot, _ := hunterV7TierRulesEvalMode(optimistic, geometry, unified); ot == "EXECUTABLE" || ot == "REVIEWABLE" {
 		return "REVIEWABLE", "missing_" + missing + "_data_reviewable_cap"
 	}
 	return tier, reason
 }
 
 func hunterV7TierRulesEval(coin CandidateCoin, geometry HunterV7ExecutionGeometry) (string, string) {
+	return hunterV7TierRulesEvalMode(coin, geometry, false)
+}
+
+// hunterV7TierRulesEvalMode carries the U49 unified flag into the
+// rule chain (see classifyHunterV7CandidateTierRulesMode).
+func hunterV7TierRulesEvalMode(coin CandidateCoin, geometry HunterV7ExecutionGeometry, unified bool) (string, string) {
 	if coin.V7SetupType == "" {
 		return "", ""
 	}
@@ -1206,7 +1244,7 @@ func hunterV7TierRulesEval(coin CandidateCoin, geometry HunterV7ExecutionGeometr
 	// confirmation_missing_*. A T2 required confirmation is the lifecycle
 	// trigger itself (price reaching the entry makes the event TRIGGERED);
 	// it still reaches the LLM as must_confirm through the prompt payload.
-	if coin.V7Stack != local.V7StackT2 {
+	if unified || coin.V7Stack != local.V7StackT2 {
 		if reason := hunterV7RequiredConfirmationWaitReason(coin); reason != "" {
 			if hunterV7AltLadderShortReboundPending(coin, reason) {
 				if ok, condReason := hunterV7AltLadderReboundConditionalPromotion(coin, reason, geometry); ok {
@@ -1292,7 +1330,7 @@ func hunterV7TierRulesEval(coin CandidateCoin, geometry HunterV7ExecutionGeometr
 	// U4/P2c: Task-2 candidates are tiered by their class lifecycle rule,
 	// not by the native setup tier specs, and never fall through to
 	// needs_confirmation.
-	if coin.V7Stack == local.V7StackT2 {
+	if !unified && coin.V7Stack == local.V7StackT2 {
 		return hunterV7T2TierRule(coin, geometry)
 	}
 	if ok, reason := hunterV7ReadinessReviewableReason(coin); ok {

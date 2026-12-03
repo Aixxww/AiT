@@ -927,7 +927,7 @@ func (e *StrategyEngine) hunterV7PromptItems(ctx *Context, positionSymbols map[s
 		if coin.V7ConditionalEntry && coin.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback {
 			itemGeom.retainAssemblyReboundConditional = true
 		}
-		tier, reason := classifyHunterV7CandidateTierWithGeometry(coin, itemGeom)
+		tier, reason := classifyHunterV7CandidateTierWithGeometryMode(coin, itemGeom, e.routerV2Unified())
 		coin.V7ExecutionTier = tier
 		coin.V7TierReason = reason
 		hunterV7SyncLadderReboundConditionalStamp(&coin, geometry)

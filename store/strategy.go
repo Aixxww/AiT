@@ -156,6 +156,21 @@ func (rc RiskControlConfig) EffectiveBreakerV2Mode() string {
 	}
 }
 
+// DefaultRouterV2Mode is the U49 staging default: shadow.
+const DefaultRouterV2Mode = "shadow"
+
+// EffectiveRouterV2Mode reads RouterV2Mode.
+func (rc RiskControlConfig) EffectiveRouterV2Mode() string {
+	switch strings.ToLower(strings.TrimSpace(rc.RouterV2Mode)) {
+	case "enforce":
+		return "enforce"
+	case "off":
+		return "off"
+	default:
+		return DefaultRouterV2Mode
+	}
+}
+
 // EffectiveV7FallbackCloseGuardMode reads V7FallbackCloseGuardMode.
 func (rc RiskControlConfig) EffectiveV7FallbackCloseGuardMode() string {
 	switch strings.ToLower(strings.TrimSpace(rc.V7FallbackCloseGuardMode)) {
@@ -691,6 +706,10 @@ type RiskControlConfig struct {
 	// forced on while the runtime scope is LIVE_SHADOW or
 	// CANARY_LOCKED, regardless of this flag.
 	RiskV2CapsEnabled bool `json:"risk_v2_caps_enabled,omitempty"`
+	// RouterV2Mode (U49) selects the router v2 policy:
+	// "shadow" (default — verdicts computed and logged, legacy
+	// routing governs), "enforce" (v2 governs), "off".
+	RouterV2Mode string `json:"router_v2_mode,omitempty"`
 	// SetupGeometryOverrides overrides the per-setup backend RR relaxations
 	// (U6, F13); read through EffectiveV7SetupGeometryOverrides.
 	SetupGeometryOverrides map[string]V7SetupGeometryOverride `json:"setup_geometry_overrides,omitempty"`
