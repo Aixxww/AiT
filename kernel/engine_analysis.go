@@ -206,6 +206,12 @@ func GetFullDecisionWithStrategy(ctx *Context, mcpClient mcp.AIClient, engine *S
 		if strings.EqualFold(engine.GetConfig().CoinSource.SourceType, "hunter_v7") {
 			// #94 / AUD-B8: X2 instrumentation (rank of the pick, E+R count).
 			decision.HunterV7ERCount, decision.HunterV7ChosenRank = annotateHunterV7ChosenRank(decision.Decisions, ctx.HunterV7PromptFinal)
+			// U51: bounded adjudication contract v3 (off by
+			// default). Shadow parses and logs verdicts; enforce
+			// rebuilds the decision set from them.
+			if v3Mode := engine.GetConfig().RiskControl.EffectiveLLMContractV3Mode(); v3Mode != store.DefaultLLMContractV3Mode {
+				decision.Decisions = applyLLMContractV3(aiResponse, decision.Decisions, ctx, priceMap, v3Mode)
+			}
 		}
 		decision.Timestamp = time.Now()
 		decision.SystemPrompt = systemPrompt

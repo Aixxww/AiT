@@ -179,6 +179,14 @@ func buildV7SignalPasses(universe []V7SymbolContext, regime V7MarketRegime, cfg 
 			}
 		}},
 		{"readiness_refresh", refreshV7ExecutionReadiness},
+		// U49: router v2 verdicts — stamps room/stretch on every
+		// signal and, under enforce, applies the stretch demotion
+		// + class entry modes. It computes the HTF fact with the
+		// tagger's own predicate and never scores the tag, so
+		// htf_direction stays the last pass below.
+		{"router_v2", func(sig *V7SignalOutput, ctx *V7SymbolContext) {
+			applyRouterV2Pass(sig, ctx, cfg)
+		}},
 		// Last, so no earlier pass (risk, timing) scores the tag (#122):
 		// it states the 1h/4h fact for the kernel tier cap, the validator
 		// and the trader guard.
@@ -499,6 +507,21 @@ func filterV7SignalsForLLMPriority(signals []V7SignalOutput, cfg V7Config) []V7S
 			continue
 		}
 		eligible = append(eligible, sig)
+	}
+	if cfg.EffectiveRouterV2Mode() == RouterV2ModeEnforce {
+		// U49 router v2: liquidity is a hard floor only (a zero
+		// score means missing data and is left for the tier layer,
+		// which fails closed on it); AIPriority no longer gates or
+		// ranks — TradableRoomR' does.
+		kept := make([]V7SignalOutput, 0, len(eligible))
+		for _, sig := range eligible {
+			if sig.LiquidityScore > 0 && sig.LiquidityScore < routerV2LiquidityFloor {
+				continue
+			}
+			kept = append(kept, sig)
+		}
+		sortRouterV2ByRoom(kept, cfg.EffectiveFeeNetCostPct())
+		return kept
 	}
 	sort.Slice(eligible, func(i, j int) bool {
 		return eligible[i].AIPriority > eligible[j].AIPriority

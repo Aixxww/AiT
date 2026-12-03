@@ -217,6 +217,16 @@ func (at *AutoTrader) executeOpenLongWithRecord(ctx *kernel.Context, decision *k
 	if err := at.enforceDailyLossBreaker(decision.Symbol, decision.Action); err != nil {
 		return err
 	}
+	// U50: geometry contract — compile and (under enforce) bind
+	// before any sizing/repair below consumes the geometry. This
+	// funnel covers conditional fills too, like F08 above.
+	if at.isHunterV7Strategy() && ctx != nil {
+		if cand := hunterV7CandidateForDecision(ctx, decision); cand != nil {
+			if at.applyGeometryContract(ctx, decision, cand, actionRecord) {
+				return fmt.Errorf("❌ [U50] %s %s blocked: geometry contract could not bind a tradable geometry (%s)", decision.Symbol, decision.Action, store.V7BlockedReasonGeometryContract)
+			}
+		}
+	}
 	logger.Infof("  📈 Open long: %s", decision.Symbol)
 	requestedPositionSize := decision.PositionSizeUSD
 	decisionPriceBeforeRepair := decision.Price
@@ -373,6 +383,14 @@ func (at *AutoTrader) executeOpenShortWithRecord(ctx *kernel.Context, decision *
 	// F08: also covers conditional fills, which call this directly.
 	if err := at.enforceDailyLossBreaker(decision.Symbol, decision.Action); err != nil {
 		return err
+	}
+	// U50: geometry contract — see executeOpenLongWithRecord.
+	if at.isHunterV7Strategy() && ctx != nil {
+		if cand := hunterV7CandidateForDecision(ctx, decision); cand != nil {
+			if at.applyGeometryContract(ctx, decision, cand, actionRecord) {
+				return fmt.Errorf("❌ [U50] %s %s blocked: geometry contract could not bind a tradable geometry (%s)", decision.Symbol, decision.Action, store.V7BlockedReasonGeometryContract)
+			}
+		}
 	}
 	logger.Infof("  📉 Open short: %s", decision.Symbol)
 	requestedPositionSize := decision.PositionSizeUSD
