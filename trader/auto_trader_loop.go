@@ -15,6 +15,16 @@ import (
 
 const maxDegradedContextCacheAge = 30 * time.Minute
 
+// v7RecordCycleNumber is the cycle number this pass's V7 signal
+// records are persisted under (U30): saveDecision increments
+// at.cycleNumber at the end of the pass, so records scored during
+// the pass belong to at.cycleNumber+1. The engine's recorder
+// provider and every post-decision write keyed by cycle (the U51
+// prompt-final stamp) must agree on this number — U57: the stamp
+// pass used at.cycleNumber and silently stamped the previous
+// cycle's records.
+func (at *AutoTrader) v7RecordCycleNumber() int { return at.cycleNumber + 1 }
+
 // runCycle runs one trading cycle (using AI full decision-making)
 func (at *AutoTrader) runCycle() error {
 	// U47 per-cycle checkpoint: a STOPPED scope aborts the cycle
@@ -28,7 +38,7 @@ func (at *AutoTrader) runCycle() error {
 	// decision-cycle number (DB-seeded at startup; saveDecision assigns
 	// this pass at.cycleNumber+1), not the engine's per-process counter,
 	// which reset on every restart and broke cycle joins after redeploys.
-	at.strategyEngine.SetV7CycleNumberProvider(func() int { return at.cycleNumber + 1 })
+	at.strategyEngine.SetV7CycleNumberProvider(func() int { return at.v7RecordCycleNumber() })
 	at.callCount++
 	cycleNumber := at.callCount
 	startedAt := time.Now()
@@ -205,10 +215,27 @@ func (at *AutoTrader) runCycle() error {
 		for _, f := range ctx.HunterV7PromptFinal {
 			stamps = append(stamps, store.PromptFinalTierStamp{Symbol: f.Symbol, SetupType: f.SetupType, Tier: f.Tier, Reason: f.TierReason})
 		}
-		if n, err := at.store.HunterV7Signal().ApplyPromptFinalTiers(int(at.cycleNumber), stamps); err != nil {
+		if n, missed, err := at.store.HunterV7Signal().ApplyPromptFinalTiers(at.v7RecordCycleNumber(), stamps); err != nil {
 			at.logInfof("  ⚠ [U51] prompt-final tier stamp failed: %v", err)
-		} else if n > 0 {
-			at.logInfof("  📝 [U51] prompt-final tiers stamped on %d signal record(s)", n)
+		} else {
+			if n > 0 {
+				at.logInfof("  📝 [U51] prompt-final tiers stamped on %d signal record(s)", n)
+			}
+			if len(missed) > 0 {
+				// U57: a stamp that matches no record row means the
+				// prompt-final set and the persisted records diverged
+				// for that candidate; surface it instead of losing
+				// the tier the LLM actually saw.
+				shown := missed
+				if len(shown) > 8 {
+					shown = shown[:8]
+				}
+				parts := make([]string, 0, len(shown))
+				for _, m := range shown {
+					parts = append(parts, m.Symbol+"/"+m.SetupType)
+				}
+				at.logInfof("  ⚠ [U57] prompt-final tier stamp missed %d candidate(s) with no matching signal record: %s", len(missed), strings.Join(parts, ", "))
+			}
 		}
 	}
 
@@ -515,7 +542,11 @@ func (at *AutoTrader) runGuardedDecision(ctx *kernel.Context, d *kernel.Decision
 		if d.Action == "open_short" {
 			side = "short"
 		}
-		isCond := d.HunterV7ConditionalEntry && guardOutcome.Candidate != nil && guardOutcome.Candidate.V7ConditionalEntry
+		// U57: a contract-v3 verdict decision declares its own
+		// conditional entry even when the candidate never received
+		// the assembly-time conditional stamp; the timing check
+		// must treat it as conditional too.
+		isCond := d.HunterV7ConditionalEntry && guardOutcome.Candidate != nil && (guardOutcome.Candidate.V7ConditionalEntry || d.HunterV7Verdict != "")
 		if code, liveErr := at.validateHunterV7DecisionLivePriceTiming(ctx, guardOutcome.Candidate, d, side, isCond); liveErr != nil {
 			at.logErrorf("❌ Hunter v7 live-price timing blocked (%s %s, code=%s): %v", d.Symbol, d.Action, code, liveErr)
 			if code != "" {
