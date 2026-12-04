@@ -170,24 +170,44 @@ func (e *StrategyEngine) BuildSystemPrompt(accountEquity float64, variant string
 	}
 
 	// 7. Output format
-	sb.WriteString("# Output Format (Strictly Follow)\n\n")
-	sb.WriteString("**Must use XML tags <reasoning> and <decision> to separate a concise decision audit and decision JSON, avoiding parsing errors**\n\n")
-	sb.WriteString("## Format Requirements\n\n")
-	sb.WriteString("<reasoning>\n")
-	sb.WriteString("Concise decision audit only. No lengthy chain-of-thought.\n")
-	sb.WriteString("- Use at most 6 short bullet lines; focus on pass/fail blockers and executable price/RR.\n")
-	sb.WriteString("</reasoning>\n\n")
-	sb.WriteString("<decision>\n")
-	sb.WriteString("Step 2: JSON decision array\n\n")
-	sb.WriteString("```json\n[\n")
-	// Use the actual configured position value ratio for BTC/ETH in the example
-	examplePositionSize := accountEquity * btcEthPosValueRatio
-	sb.WriteString(fmt.Sprintf("  {\"symbol\": \"BTCUSDT\", \"action\": \"open_short\", \"leverage\": %d, \"position_size_usd\": %.0f, \"price\": 95000, \"stop_loss\": 97000, \"take_profit\": 91000, \"confidence\": 85},\n",
-		riskControl.BTCETHMaxLeverage, examplePositionSize))
-	sb.WriteString("  {\"symbol\": \"ETHUSDT\", \"action\": \"close_long\"}\n")
-	sb.WriteString("]\n```\n")
-	sb.WriteString("</decision>\n\n")
-	sb.WriteString("Keep the JSON `reasoning` field under 320 characters. For Hunter v7 wait decisions, put the blocker in `blocked_reason_code` and keep explanation concise.\n\n")
+	// U56: under contract v3 the legacy <decision> open-entry spec
+	// must not compete with the adjudication contract — its worked
+	// example literally teaches the price/leverage fields the
+	// contract forbids, and live evidence (shadow window-1 cycle
+	// 292, 2026-12-04) shows the model then wraps verdicts in the
+	// legacy envelope, which the v3 parser cannot read. When v3
+	// is active, section 7 defers to the contract block appended
+	// at the end of this prompt.
+	v3Active := riskControl.EffectiveLLMContractV3Mode() != store.DefaultLLMContractV3Mode
+	if v3Active {
+		sb.WriteString("# Output Format (Strictly Follow)\n\n")
+		sb.WriteString("**Use <reasoning> for a concise decision audit. Machine-readable output is governed by the ADJUDICATION CONTRACT v3 at the end of this prompt: new entries ONLY as a <verdicts> array; position management ONLY as a <decision> array restricted to the reduce-only actions named there. Do NOT emit open_long / open_short inside <decision>, and do NOT wrap verdicts in <decision>.**\n\n")
+		sb.WriteString("## Format Requirements\n\n")
+		sb.WriteString("<reasoning>\n")
+		sb.WriteString("Concise decision audit only. No lengthy chain-of-thought.\n")
+		sb.WriteString("- Use at most 6 short bullet lines; focus on pass/fail blockers.\n")
+		sb.WriteString("</reasoning>\n\n")
+		sb.WriteString("The field descriptions below apply ONLY to position-management actions under contract v3. Opening fields (price, leverage, position_size_usd, and entry stop_loss / take_profit) are forbidden in your answer.\n\n")
+	} else {
+		sb.WriteString("# Output Format (Strictly Follow)\n\n")
+		sb.WriteString("**Must use XML tags <reasoning> and <decision> to separate a concise decision audit and decision JSON, avoiding parsing errors**\n\n")
+		sb.WriteString("## Format Requirements\n\n")
+		sb.WriteString("<reasoning>\n")
+		sb.WriteString("Concise decision audit only. No lengthy chain-of-thought.\n")
+		sb.WriteString("- Use at most 6 short bullet lines; focus on pass/fail blockers and executable price/RR.\n")
+		sb.WriteString("</reasoning>\n\n")
+		sb.WriteString("<decision>\n")
+		sb.WriteString("Step 2: JSON decision array\n\n")
+		sb.WriteString("```json\n[\n")
+		// Use the actual configured position value ratio for BTC/ETH in the example
+		examplePositionSize := accountEquity * btcEthPosValueRatio
+		sb.WriteString(fmt.Sprintf("  {\"symbol\": \"BTCUSDT\", \"action\": \"open_short\", \"leverage\": %d, \"position_size_usd\": %.0f, \"price\": 95000, \"stop_loss\": 97000, \"take_profit\": 91000, \"confidence\": 85},\n",
+			riskControl.BTCETHMaxLeverage, examplePositionSize))
+		sb.WriteString("  {\"symbol\": \"ETHUSDT\", \"action\": \"close_long\"}\n")
+		sb.WriteString("]\n```\n")
+		sb.WriteString("</decision>\n\n")
+		sb.WriteString("Keep the JSON `reasoning` field under 320 characters. For Hunter v7 wait decisions, put the blocker in `blocked_reason_code` and keep explanation concise.\n\n")
+	}
 	sb.WriteString("## Field Description\n\n")
 	sb.WriteString("- `action`: open_long | open_short | close_long | close_short | hold | wait | update_stop_loss | update_take_profit | partial_close\n")
 	sb.WriteString(fmt.Sprintf("- `confidence`: 0-100 (opening recommended ≥ %d)\n", minOpenConfidence))
