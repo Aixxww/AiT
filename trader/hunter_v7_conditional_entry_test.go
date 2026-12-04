@@ -69,6 +69,37 @@ func TestConditionalEntryRegisterInsteadOfOpen(t *testing.T) {
 	}
 }
 
+// U57 regression (SPACEUSDT, shadow window-1 cycle 315): a contract-v3
+// verdict decision declares its own conditional entry, but the
+// candidate never received the assembly-time conditional stamp.
+// Registration must be admitted on the decision's declaration.
+func TestU57VerdictDeclaredConditionalRegistersWithoutCandidateStamp(t *testing.T) {
+	at, _, _ := condTrader(true)
+	ctx := &kernel.Context{CandidateCoins: []kernel.CandidateCoin{{Symbol: "IGNUSDT", Direction: "LONG", V7SignalID: "ign-1",
+		V7SetupType: "ignition_early_long", V7ExecutionTier: "REVIEWABLE", V7TriggerPrice: 100}}} // no V7ConditionalEntry stamp
+	d := condDecision()
+	d.HunterV7Verdict = "DOWNGRADE"
+	rec := &store.DecisionAction{}
+	if err := at.registerHunterV7ConditionalEntry(ctx, d, "long", rec, time.Now()); err != nil {
+		t.Fatalf("verdict-declared conditional must register: %v", err)
+	}
+	if len(at.pendingConditionalEntries()) != 1 || !rec.ConditionalPending {
+		t.Fatalf("pending=%d rec=%+v", len(at.pendingConditionalEntries()), rec)
+	}
+}
+
+// U57 negative control: the same unstamped candidate with a legacy
+// (non-verdict) decision still fails closed.
+func TestU57LegacyDecisionOnUnstampedCandidateStillBlocked(t *testing.T) {
+	at, _, _ := condTrader(true)
+	ctx := &kernel.Context{CandidateCoins: []kernel.CandidateCoin{{Symbol: "IGNUSDT", Direction: "LONG", V7SignalID: "ign-1",
+		V7SetupType: "ignition_early_long", V7ExecutionTier: "REVIEWABLE", V7TriggerPrice: 100}}}
+	err := at.registerHunterV7ConditionalEntry(ctx, condDecision(), "long", &store.DecisionAction{}, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "conditional_contract_mismatch") {
+		t.Fatalf("legacy decision on unstamped candidate must stay blocked, got %v", err)
+	}
+}
+
 func TestConditionalEntryValidatedAtTrigger(t *testing.T) {
 	at, _, _ := condTrader(true)
 	d := condDecision()

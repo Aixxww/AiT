@@ -123,6 +123,16 @@ func (e *StrategyEngine) finalizeHunterV7Tiers(ctx *Context, positionSymbols map
 		c.V7ConfirmTimeframes = cloneV7TimeframeMap(it.Coin.V7ConfirmTimeframes)
 		c.V7RRReferencePrice = it.Coin.V7RRReferencePrice
 		c.V7PriceOutsideEntryZone = it.Coin.V7PriceOutsideEntryZone
+		// U57: the trigger price is a price fact (same class as the
+		// swing levels written back below); when prompt-final
+		// recomputed it, write it back for every candidate so the
+		// execution side — notably contract-v3 decision synthesis —
+		// reads the trigger the prompt rendered, not a scan-time
+		// value. The conditional ENTRY/SOURCE stamps stay restricted
+		// to the F5 rule below.
+		if it.Coin.V7TriggerPrice > 0 {
+			c.V7TriggerPrice = it.Coin.V7TriggerPrice
+		}
 		// F5: preserve HEAD stamping semantics for #162/T2 and all non-ladder
 		// candidates; write back conditional fields ONLY for U11 ladder rebound
 		// candidates whose stale stamp may have been cleared at prompt-final.

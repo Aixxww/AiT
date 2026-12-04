@@ -948,6 +948,13 @@ func (e *StrategyEngine) hunterV7PromptItems(ctx *Context, positionSymbols map[s
 		}
 		data, ok := ctx.MarketDataMap[coin.Symbol]
 		if !ok {
+			// U57: an EXECUTABLE/REVIEWABLE candidate that loses its
+			// market data silently never reaches the LLM (first
+			// seen: OUSDT cycle 301 — EXECUTABLE in the records,
+			// absent from the prompt, no trace anywhere). Log it.
+			if coin.V7ExecutionTier == "EXECUTABLE" || coin.V7ExecutionTier == "REVIEWABLE" {
+				logger.Infof("  ⚠ [U57] prompt item skipped: %s %s tier=%s has no market data this cycle (never reached the LLM)", coin.Symbol, coin.V7SetupType, coin.V7ExecutionTier)
+			}
 			continue
 		}
 		coin = hunterV7CandidateWithLiveMarketPrice(coin, data)

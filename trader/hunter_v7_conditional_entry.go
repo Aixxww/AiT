@@ -337,11 +337,22 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 			decision.Symbol, decision.Action, errConditionalEntryDisabled)
 	}
 	candidate := hunterV7CandidateForDecision(ctx, decision)
+	// U57: a contract-v3 synthesized decision declares its own
+	// conditional entry (decision.HunterV7ConditionalEntry, set from
+	// the verdict's entry_mode) and carries the trigger computed
+	// from the finalized candidate. The candidate's
+	// V7ConditionalEntry stamp is an assembly-time T2 marker that
+	// verdict candidates never receive, so keying admittance on it
+	// alone dead-locked every v3 conditional open with
+	// conditional_contract_mismatch (first seen: SPACEUSDT, cycle
+	// 315 of shadow window-1 — the window's only open attempt).
+	// A verdict-carrying decision is admitted on LLM-trigger terms.
+	llmDeclared := opts.LLMTriggerConditional || (decision.HunterV7Verdict != "" && decision.HunterV7ConditionalEntry)
 	trigger := decision.HunterV7TriggerPrice
-	if (opts.ReroutedFromGuard || opts.LLMTriggerConditional) && opts.TriggerOverride > 0 {
+	if (opts.ReroutedFromGuard || llmDeclared) && opts.TriggerOverride > 0 {
 		trigger = opts.TriggerOverride
 	}
-	if candidate == nil || (!opts.ReroutedFromGuard && !opts.LLMTriggerConditional && !candidate.V7ConditionalEntry) || trigger <= 0 {
+	if candidate == nil || (!opts.ReroutedFromGuard && !llmDeclared && !candidate.V7ConditionalEntry) || trigger <= 0 {
 		return fmt.Errorf("❌ [HUNTER V7 CONDITIONAL] %s %s blocked: no conditional candidate with a trigger price (conditional_contract_mismatch)",
 			decision.Symbol, decision.Action)
 	}
@@ -412,12 +423,12 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 	if err := at.enforceConditionalRegistrationMarginUsage(balance, at.pendingConditionalInitialMarginLocked(), storedDecision.PositionSizeUSD, storedDecision.Leverage); err != nil {
 		return err
 	}
-	isLadderPullback := !opts.ReroutedFromGuard && !opts.LLMTriggerConditional &&
+	isLadderPullback := !opts.ReroutedFromGuard && !llmDeclared &&
 		(candidate.V7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback ||
 			decision.HunterV7ConditionalSource == store.LifecycleEntrySourceLadderReboundPullback)
 
 	inval := decision.HunterV7InvalidationPrice
-	if (opts.ReroutedFromGuard || opts.LLMTriggerConditional) && opts.InvalidationOverride > 0 {
+	if (opts.ReroutedFromGuard || llmDeclared) && opts.InvalidationOverride > 0 {
 		inval = opts.InvalidationOverride
 	} else if isLadderPullback {
 		geomInval := inval
@@ -436,7 +447,7 @@ func (at *AutoTrader) registerHunterV7ConditionalEntryWithOptions(ctx *kernel.Co
 	if inval <= 0 {
 		inval = decision.StopLoss
 	}
-	if opts.ReroutedFromGuard || opts.LLMTriggerConditional || isLadderPullback || storedDecision.HunterV7InvalidationPrice <= 0 {
+	if opts.ReroutedFromGuard || llmDeclared || isLadderPullback || storedDecision.HunterV7InvalidationPrice <= 0 {
 		storedDecision.HunterV7InvalidationPrice = inval
 	}
 	storedDecision.HunterV7IntentKey = at.openIntentKey(decision, side) + "|conditional"

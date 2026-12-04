@@ -292,9 +292,13 @@ type PromptFinalTierStamp struct {
 
 // ApplyPromptFinalTiers stamps prompt-final tiers onto a cycle's
 // already-persisted signal records, matched by (cycle, symbol,
-// setup). Returns the number of rows updated.
-func (s *HunterV7SignalStore) ApplyPromptFinalTiers(cycleNumber int, finals []PromptFinalTierStamp) (int, error) {
+// setup). Returns the number of rows updated and the stamps that
+// matched no record row (U57: stamp misses used to be silent —
+// e.g. the U51 stamp pass ran one cycle behind the recorder, so
+// most stamps landed on the previous cycle's rows or nowhere).
+func (s *HunterV7SignalStore) ApplyPromptFinalTiers(cycleNumber int, finals []PromptFinalTierStamp) (int, []PromptFinalTierStamp, error) {
 	updated := 0
+	var missed []PromptFinalTierStamp
 	for _, f := range finals {
 		res := s.db.Model(&HunterV7SignalRecord{}).
 			Where("cycle_number = ? AND symbol = ? AND setup_type = ?", cycleNumber, f.Symbol, f.SetupType).
@@ -303,11 +307,14 @@ func (s *HunterV7SignalStore) ApplyPromptFinalTiers(cycleNumber int, finals []Pr
 				"prompt_final_tier_reason": f.Reason,
 			})
 		if res.Error != nil {
-			return updated, res.Error
+			return updated, missed, res.Error
+		}
+		if res.RowsAffected == 0 {
+			missed = append(missed, f)
 		}
 		updated += int(res.RowsAffected)
 	}
-	return updated, nil
+	return updated, missed, nil
 }
 
 // GeometryContractSnapshot is the U50 PlanningSnapshot: the
